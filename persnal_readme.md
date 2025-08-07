@@ -68,8 +68,12 @@ keyword in channel_title for keyword in ["Official", "OST", "Soundtrack", "VEVO"
 일단 지금까지 작성된 모든 코드는 정상적으로 작동하는것을 확인함.
 
 ```
-YouTube 검색 중 오류 발생: 403 Client Error: Forbidden for url: https://www.googleapis.com/youtube/v3/search?key=AIzaSyCn76hKyqIwT0j56a1YZpt_SR7Usv-8Rus&q=%EB%B0%9C%EB%A0%88%EB%A6%AC%EB%82%98+%EC%98%88%EA%B3%A0%ED%8E%B8&part=snippet&type=video&maxResults=1&videoEmbeddable=true
+YouTube 검색 중 오류 발생: 403 Client Error: Forbidden for url: https://www.googleapis.com/youtube/v3/search?key=[]&q=%[]&part=snippet&type=video&maxResults=1&videoEmbeddable=true
 ```
 몇번 시도를 하고 이것저것 수정해보는 과정에서 끊임없이 반복되는 오류가 나왔고 결국 API의 트래픽 초과라는 상황이 가장 유력한것으로 검색되어서 하루는 지나고 나머지 작업을 진행해야 할 것 같다.
+<p style="text-align: center;">
+<img src="image-8.png" alt="alt text">
+</p>
 
+쪼잔한 할당량이었다는것을 눈으로 확인했으니 
 오늘은 여기까지!!
