@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TMDB 영화 추천</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f4; color: #333; }
+        h1 { color: #0056b3; }
+        .container { background-color: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .genre-selector { margin-bottom: 20px; padding: 15px; background-color: #e9ecef; border-radius: 5px; }
+        .movie-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
+        .movie-card { background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px; padding: 15px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+        .movie-card h3 { margin-top: 0; color: #007bff; }
+        .movie-card p { font-size: 0.9em; line-height: 1.5; }
+        .movie-card .genres { font-size: 0.8em; color: #6c757d; margin-top: 10px; }
+        .movie-card img { 
+            max-width: 100%; 
+            height: auto; 
+            border-radius: 4px; 
+            margin-bottom: 10px; 
+            display: block; /* 이미지를 블록 레벨 요소로 만듭니다. */
+            margin-left: auto; /* 왼쪽 마진을 자동으로 설정합니다. */
+            margin-right: auto; /* 오른쪽 마진을 자동으로 설정합니다. */
+        }
+        .no-movies { text-align: center; color: #6c757d; padding: 20px; }
+        .youtube-link { margin-top: 10px; font-size: 0.9em; }
+        .youtube-link a { color: #ff0000; text-decoration: none; font-weight: bold; }
+        .youtube-link a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>TMDB 인기 영화 추천</h1>
+
+        <div class="genre-selector">
+            <form method="POST" action="/">
+                <label for="genre_select">장르 선택:</label>
+                <select name="genre_id" id="genre_select" onchange="this.form.submit()">
+                    <option value="all" {% if selected_genre_id == 'all' or selected_genre_id == None %}selected{% endif %}>전체</option>
+                    {% for genre in genres %}
+                        <option value="{{ genre.id }}" {% if selected_genre_id and selected_genre_id|int == genre.id %}selected{% endif %}>
+                            {{ genre.name }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </form>
+        </div>
+
+        <div class="movie-list">
+            {% if movies %}
+                {% for movie in movies %}
+                    <div class="movie-card">
+                        {% if movie.poster_path %}
+                            <img src="https://image.tmdb.org/t/p/w300{{ movie.poster_path }}" alt="{{ movie.title }} 포스터">
+                        {% else %}
+                            <img src="https://via.placeholder.com/300x450?text=No+Image" alt="이미지 없음">
+                        {% endif %}
+                        <h3>{{ movie.title }}</h3>
+                        <p><strong>개봉일:</strong> {{ movie.release_date }}</p>
+                        {# <p><strong>평점:</strong> {{ movie.vote_average }}</p> #}
+                        {# <p><strong>줄거리:</strong> {{ movie.overview[:150] }}...</p> #}
+                        {# <div class="genres">
+                            <strong>장르:</strong> 
+                            {% if movie.genre_names %}
+                                {{ movie.genre_names | join(', ') }}
+                            {% else %}
+                                알 수 없음
+                            {% endif %}
+                        </div> #}
+                        {% if movie.youtube_link and movie.youtube_thumbnail %}
+                            <div class="youtube-link">
+                                <a href="{{ movie.youtube_link }}" target="_blank">
+                                    <img src="{{ movie.youtube_thumbnail }}" alt="YouTube 예고편 썸네일" style="width: 100%; height: auto; border-radius: 4px;">
+                                </a>
+                            </div>
+                        {% endif %}
+                        {#
+                        {% if movie.ost_youtube_link and movie.ost_youtube_thumbnail %}
+                            <div class="youtube-link" style="margin-top: 5px;">
+                                <a href="{{ movie.ost_youtube_link }}" target="_blank">
+                                    <img src="{{ movie.ost_youtube_thumbnail }}" alt="YouTube OST 썸네일" style="width: 100%; height: auto; border-radius: 4px;">
+                                </a>
+                            </div>
+                        {% endif %}
+                        #}
+                    </div>
+                {% endfor %}
+            {% else %}
+                <p class="no-movies">표시할 영화가 없습니다.</p>
+            {% endif %}
+        </div>
+    </div>
+</body>
+</html>
