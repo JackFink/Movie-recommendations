@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import sqlite3
 import logging
 from contextlib import contextmanager
@@ -15,6 +16,17 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 VALID_TASTE_MODES = ("balanced", "popular", "acclaimed", "hidden_gem", "latest")
+
+# TMDB watch_region=KR 실시간 검증 기반 주요 7대 구독형 OTT
+KR_MAJOR_OTTS = [
+    {"id": 8, "name": "넷플릭스", "logo_path": "/rK1KljqmbvO9HQa1PBFLILWah72.png", "priority": 1},
+    {"id": 1883, "name": "티빙", "logo_path": "/w4ov8Zx73eu2TjHsDs5EmiuYKA4.png", "priority": 2},
+    {"id": 337, "name": "디즈니+", "logo_path": "/5eZ872CghnHFLB1j8grszbrx0dx.png", "priority": 3},
+    {"id": 356, "name": "웨이브", "logo_path": "/mh1vBeclG7Eq15TjRnmyustqp3v.png", "priority": 4},
+    {"id": 97, "name": "왓챠", "logo_path": "/ppQIS7UMtBwJSspSoGqDR8wO1Gr.png", "priority": 5},
+    {"id": 350, "name": "애플 TV", "logo_path": "/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png", "priority": 6},
+    {"id": 119, "name": "프라임 비디오", "logo_path": "/gMZdpavHmxFNnLpMHwVxfqeux2g.png", "priority": 7},
+]
 
 
 def get_database_url():
@@ -61,12 +73,15 @@ def get_conn():
 
 
 def _ph():
-    """드라이버별 SQL 바인딩 플레이스홀더를 반환합니다."""
     return "?" if is_sqlite() else "%s"
 
 
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def init_db():
-    """데이터센터 테이블 스키마와 인덱스를 무중단 초기화합니다."""
+    """데이터센터 전체 테이블 스키마와 인덱스를 무중단 초기화합니다."""
     user_id_col = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite() else "SERIAL PRIMARY KEY"
     statements = [
         f"""
@@ -80,9 +95,7 @@ def init_db():
             created_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)
-        """,
+        "CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)",
         """
         CREATE TABLE IF NOT EXISTS genres (
             id INTEGER PRIMARY KEY,
@@ -115,15 +128,9 @@ def init_db():
             PRIMARY KEY (movie_id, genre_id)
         )
         """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_movies_popularity ON movies (popularity DESC)
-        """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_movies_release_year ON movies (release_year)
-        """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_movie_genres_genre_id ON movie_genres (genre_id)
-        """,
+        "CREATE INDEX IF NOT EXISTS idx_movies_popularity ON movies (popularity DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_movies_release_year ON movies (release_year)",
+        "CREATE INDEX IF NOT EXISTS idx_movie_genres_genre_id ON movie_genres (genre_id)",
         """
         CREATE TABLE IF NOT EXISTS media_cache (
             movie_id INTEGER PRIMARY KEY,
@@ -160,20 +167,56 @@ def init_db():
             PRIMARY KEY (owner_key, movie_id)
         )
         """,
-        """
-        CREATE INDEX IF NOT EXISTS idx_wishlist_owner ON wishlist_movies (owner_key)
-        """,
+        "CREATE INDEX IF NOT EXISTS idx_wishlist_owner ON wishlist_movies (owner_key)",
         """
         CREATE TABLE IF NOT EXISTS user_preferences (
             owner_key TEXT PRIMARY KEY,
             preferred_genres_json TEXT NOT NULL DEFAULT '[]',
             excluded_genres_json TEXT NOT NULL DEFAULT '[]',
+            preferred_providers_json TEXT NOT NULL DEFAULT '[]',
             taste_mode TEXT NOT NULL DEFAULT 'balanced',
             min_rating REAL NOT NULL DEFAULT 0,
             preferred_languages_json TEXT NOT NULL DEFAULT '[]',
             year_from INTEGER,
             year_to INTEGER,
             exclude_wishlist INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS ott_providers (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            logo_path TEXT,
+            priority INTEGER NOT NULL DEFAULT 99,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS movie_ott_providers (
+            movie_id INTEGER NOT NULL,
+            provider_id INTEGER NOT NULL,
+            monetization_type TEXT NOT NULL DEFAULT 'flatrate',
+            rank_order INTEGER NOT NULL DEFAULT 999,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (movie_id, provider_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_movie_ott_provider ON movie_ott_providers (provider_id, rank_order)",
+        """
+        CREATE TABLE IF NOT EXISTS api_query_cache (
+            cache_key TEXT PRIMARY KEY,
+            category TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS api_usage_stats (
+            metric_key TEXT PRIMARY KEY,
+            api_calls INTEGER NOT NULL DEFAULT 0,
+            cache_hits INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL
         )
         """,
@@ -186,25 +229,285 @@ def init_db():
         )
         """,
     ]
+
+    p = _ph()
+    now = _now_iso()
     with get_conn() as conn:
         cur = conn.cursor()
         for stmt in statements:
             cur.execute(stmt)
 
-        # 기존 movies 테이블 무중단 마이그레이션 (original_language 컬럼 보장)
+        # 무중단 컬럼 추가 마이그레이션
         if is_sqlite():
             cur.execute("PRAGMA table_info(movies)")
-            cols = {dict(r)["name"] for r in cur.fetchall()}
-            if "original_language" not in cols:
+            m_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "original_language" not in m_cols:
                 cur.execute("ALTER TABLE movies ADD COLUMN original_language TEXT")
+
+            cur.execute("PRAGMA table_info(user_preferences)")
+            p_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "preferred_providers_json" not in p_cols:
+                cur.execute(
+                    "ALTER TABLE user_preferences ADD COLUMN preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
+                )
         else:
             cur.execute("ALTER TABLE movies ADD COLUMN IF NOT EXISTS original_language TEXT")
+            cur.execute(
+                "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
+            )
 
         cur.execute("CREATE INDEX IF NOT EXISTS idx_movies_lang ON movies (original_language)")
 
+        # 한국 주요 7대 OTT 기본 시드 보장
+        ott_seed_sql = f"""
+            INSERT INTO ott_providers (id, name, logo_path, priority, updated_at)
+            VALUES ({p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (id) DO UPDATE SET
+                name = EXCLUDED.name,
+                logo_path = COALESCE(NULLIF(ott_providers.logo_path, ''), EXCLUDED.logo_path),
+                priority = EXCLUDED.priority
+        """
+        for ott in KR_MAJOR_OTTS:
+            cur.execute(ott_seed_sql, (ott["id"], ott["name"], ott["logo_path"], ott["priority"], now))
 
-def _now_iso():
-    return datetime.now(timezone.utc).isoformat()
+
+# -------------------------
+# API 쿼리 TTL 캐시 & 사용량 절감 통계
+# -------------------------
+
+def get_query_cache(cache_key):
+    p = _ph()
+    now_ts = time.time()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT payload_json, expires_at FROM api_query_cache WHERE cache_key = {p}",
+            (str(cache_key),),
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    if float(row["expires_at"]) < now_ts:
+        return None
+    try:
+        return json.loads(row["payload_json"])
+    except (TypeError, ValueError):
+        return None
+
+
+def set_query_cache(cache_key, category, payload, ttl_seconds=43200):
+    p = _ph()
+    now = _now_iso()
+    exp = time.time() + float(ttl_seconds)
+    sql = f"""
+        INSERT INTO api_query_cache (cache_key, category, payload_json, expires_at, updated_at)
+        VALUES ({p}, {p}, {p}, {p}, {p})
+        ON CONFLICT (cache_key) DO UPDATE SET
+            category = EXCLUDED.category,
+            payload_json = EXCLUDED.payload_json,
+            expires_at = EXCLUDED.expires_at,
+            updated_at = EXCLUDED.updated_at
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(cache_key), str(category), json.dumps(payload), exp, now))
+
+
+def record_api_metric(metric_key, hit=False):
+    """외부 API 실호출(hit=False) vs 로컬 캐시 재사용(hit=True) 횟수를 누적 기록합니다."""
+    try:
+        p = _ph()
+        now = _now_iso()
+        call_inc = 0 if hit else 1
+        hit_inc = 1 if hit else 0
+        sql = f"""
+            INSERT INTO api_usage_stats (metric_key, api_calls, cache_hits, updated_at)
+            VALUES ({p}, {p}, {p}, {p})
+            ON CONFLICT (metric_key) DO UPDATE SET
+                api_calls = api_usage_stats.api_calls + {call_inc},
+                cache_hits = api_usage_stats.cache_hits + {hit_inc},
+                updated_at = EXCLUDED.updated_at
+        """
+        with get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, (str(metric_key), call_inc, hit_inc, now))
+    except Exception as exc:
+        logger.debug("메트릭 기록 생략: %s", exc)
+
+
+def get_api_usage_stats():
+    by_key = {
+        "tmdb": {"api_calls": 0, "cache_hits": 0},
+        "youtube": {"api_calls": 0, "cache_hits": 0},
+        "thumb": {"api_calls": 0, "cache_hits": 0},
+    }
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT metric_key, api_calls, cache_hits FROM api_usage_stats")
+        for r in cur.fetchall():
+            mk = r["metric_key"]
+            by_key[mk] = {
+                "api_calls": int(r["api_calls"] or 0),
+                "cache_hits": int(r["cache_hits"] or 0),
+            }
+
+    total_calls = sum(v["api_calls"] for v in by_key.values())
+    total_hits = sum(v["cache_hits"] for v in by_key.values())
+    total_reqs = total_calls + total_hits
+    savings_pct = round((total_hits / total_reqs) * 100.0, 1) if total_reqs > 0 else 0.0
+
+    return {
+        "by_service": by_key,
+        "total_external_calls": total_calls,
+        "total_cache_hits": total_hits,
+        "savings_rate_pct": savings_pct,
+    }
+
+
+# -------------------------
+# OTT 제공사 및 영화별 OTT 매핑
+# -------------------------
+
+def upsert_ott_provider_logos(tmdb_providers):
+    if not tmdb_providers:
+        return 0
+    known_ids = {o["id"] for o in KR_MAJOR_OTTS}
+    p = _ph()
+    now = _now_iso()
+    updated = 0
+    with get_conn() as conn:
+        cur = conn.cursor()
+        for item in tmdb_providers:
+            pid = item.get("provider_id")
+            logo = item.get("logo_path")
+            if pid in known_ids and logo:
+                cur.execute(
+                    f"UPDATE ott_providers SET logo_path = {p}, updated_at = {p} WHERE id = {p}",
+                    (logo, now, int(pid)),
+                )
+                updated += 1
+    return updated
+
+
+def fetch_ott_providers():
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT
+                op.id,
+                op.name,
+                op.logo_path,
+                op.priority,
+                COUNT(mop.movie_id) AS cached_movies_count
+            FROM ott_providers op
+            LEFT JOIN movie_ott_providers mop ON mop.provider_id = op.id
+            GROUP BY op.id, op.name, op.logo_path, op.priority
+            ORDER BY op.priority ASC
+            """
+        )
+        return [dict(r) for r in cur.fetchall()]
+
+
+def upsert_movie_ott_links(provider_id, movies, start_rank=1):
+    if not movies:
+        return 0
+    p = _ph()
+    now = _now_iso()
+    pid = int(provider_id)
+    sql = f"""
+        INSERT INTO movie_ott_providers (movie_id, provider_id, monetization_type, rank_order, updated_at)
+        VALUES ({p}, {p}, 'flatrate', {p}, {p})
+        ON CONFLICT (movie_id, provider_id) DO UPDATE SET
+            rank_order = EXCLUDED.rank_order,
+            updated_at = EXCLUDED.updated_at
+    """
+    linked = 0
+    with get_conn() as conn:
+        cur = conn.cursor()
+        for idx, m in enumerate(movies):
+            mid = m.get("id")
+            if not mid:
+                continue
+            cur.execute(sql, (int(mid), pid, int(start_rank + idx), now))
+            linked += 1
+    return linked
+
+
+def get_ott_map_for_movies(movie_ids):
+    clean_ids = sorted({int(mid) for mid in (movie_ids or []) if str(mid).isdigit()})
+    if not clean_ids:
+        return {}
+    p = _ph()
+    placeholders = ", ".join([p] * len(clean_ids))
+    sql = f"""
+        SELECT
+            mop.movie_id,
+            op.id,
+            op.name,
+            op.logo_path,
+            op.priority
+        FROM movie_ott_providers mop
+        INNER JOIN ott_providers op ON op.id = mop.provider_id
+        WHERE mop.movie_id IN ({placeholders})
+        ORDER BY op.priority ASC
+    """
+    result = {}
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(clean_ids))
+        for r in cur.fetchall():
+            mid = int(r["movie_id"])
+            result.setdefault(mid, []).append(
+                {
+                    "id": int(r["id"]),
+                    "name": r["name"],
+                    "logo_path": r["logo_path"],
+                }
+            )
+    return result
+
+
+def query_ott_popular_movies(provider_id, owner_key=None, exclude_watched=True, limit=10):
+    p = _ph()
+    wheres = [f"mop.provider_id = {p}"]
+    params = [int(provider_id)]
+
+    if exclude_watched and owner_key:
+        wheres.append(
+            f"m.id NOT IN (SELECT movie_id FROM watched_movies WHERE client_id = {p})"
+        )
+        params.append(str(owner_key))
+
+    where_sql = " AND ".join(wheres)
+    params.append(int(limit))
+
+    sql = f"""
+        SELECT
+            m.id, m.title, m.original_title, m.original_language, m.overview,
+            m.poster_path, m.backdrop_path, m.release_date, m.release_year,
+            m.popularity, m.vote_average, m.vote_count, m.genre_ids_json,
+            mop.rank_order,
+            mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
+            mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
+        FROM movie_ott_providers mop
+        INNER JOIN movies m ON m.id = mop.movie_id
+        LEFT JOIN media_cache mc ON mc.movie_id = m.id
+        WHERE {where_sql}
+        ORDER BY mop.rank_order ASC, m.popularity DESC
+        LIMIT {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(params))
+        rows = [dict(r) for r in cur.fetchall()]
+
+    for r in rows:
+        try:
+            r["genre_ids"] = json.loads(r.pop("genre_ids_json", "[]"))
+        except (TypeError, ValueError):
+            r["genre_ids"] = []
+    return rows
 
 
 # -------------------------
@@ -314,13 +617,14 @@ def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
 
 
 # -------------------------
-# 취향 · 장르 설정 (User Preferences)
+# 취향 · 장르 · 구독 OTT 설정 (User Preferences)
 # -------------------------
 
 def default_preferences():
     return {
         "preferred_genres": [],
         "excluded_genres": [],
+        "preferred_providers": [],
         "taste_mode": "balanced",
         "min_rating": 0.0,
         "preferred_languages": [],
@@ -343,22 +647,22 @@ def get_user_preferences(owner_key):
         return default_preferences()
 
     r = dict(row)
-    try:
-        pref_genres = [int(x) for x in json.loads(r.get("preferred_genres_json") or "[]")]
-    except (TypeError, ValueError):
-        pref_genres = []
-    try:
-        excl_genres = [int(x) for x in json.loads(r.get("excluded_genres_json") or "[]")]
-    except (TypeError, ValueError):
-        excl_genres = []
+
+    def _int_list(raw):
+        try:
+            return [int(x) for x in json.loads(raw or "[]") if str(x).isdigit()]
+        except (TypeError, ValueError):
+            return []
+
     try:
         pref_langs = [str(x) for x in json.loads(r.get("preferred_languages_json") or "[]") if x]
     except (TypeError, ValueError):
         pref_langs = []
 
     return {
-        "preferred_genres": pref_genres,
-        "excluded_genres": excl_genres,
+        "preferred_genres": _int_list(r.get("preferred_genres_json")),
+        "excluded_genres": _int_list(r.get("excluded_genres_json")),
+        "preferred_providers": _int_list(r.get("preferred_providers_json")),
         "taste_mode": r.get("taste_mode") if r.get("taste_mode") in VALID_TASTE_MODES else "balanced",
         "min_rating": float(r.get("min_rating") or 0.0),
         "preferred_languages": pref_langs,
@@ -374,6 +678,7 @@ def save_user_preferences(owner_key, prefs):
     excl_genres = sorted(
         {int(x) for x in (prefs.get("excluded_genres") or []) if str(x).isdigit() and int(x) not in pref_genres}
     )
+    pref_providers = sorted({int(x) for x in (prefs.get("preferred_providers") or []) if str(x).isdigit()})
     taste_mode = prefs.get("taste_mode") if prefs.get("taste_mode") in VALID_TASTE_MODES else "balanced"
     try:
         min_rating = max(0.0, min(9.5, float(prefs.get("min_rating") or 0.0)))
@@ -402,13 +707,15 @@ def save_user_preferences(owner_key, prefs):
 
     sql = f"""
         INSERT INTO user_preferences (
-            owner_key, preferred_genres_json, excluded_genres_json, taste_mode,
-            min_rating, preferred_languages_json, year_from, year_to, exclude_wishlist, updated_at
+            owner_key, preferred_genres_json, excluded_genres_json, preferred_providers_json,
+            taste_mode, min_rating, preferred_languages_json, year_from, year_to,
+            exclude_wishlist, updated_at
         )
-        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
         ON CONFLICT (owner_key) DO UPDATE SET
             preferred_genres_json = EXCLUDED.preferred_genres_json,
             excluded_genres_json = EXCLUDED.excluded_genres_json,
+            preferred_providers_json = EXCLUDED.preferred_providers_json,
             taste_mode = EXCLUDED.taste_mode,
             min_rating = EXCLUDED.min_rating,
             preferred_languages_json = EXCLUDED.preferred_languages_json,
@@ -425,6 +732,7 @@ def save_user_preferences(owner_key, prefs):
                 str(owner_key),
                 json.dumps(pref_genres),
                 json.dumps(excl_genres),
+                json.dumps(pref_providers),
                 taste_mode,
                 min_rating,
                 json.dumps(pref_langs),
@@ -442,8 +750,7 @@ def merge_user_preferences(anon_client_id, user_id):
     if not cid or cid == "anonymous" or cid.startswith("user:"):
         return False
     user_key = f"user:{int(user_id)}"
-    existing_user_pref = get_user_preferences(user_key)
-    if existing_user_pref.get("has_saved"):
+    if get_user_preferences(user_key).get("has_saved"):
         return False
     anon_pref = get_user_preferences(cid)
     if not anon_pref.get("has_saved"):
@@ -884,7 +1191,6 @@ def move_wishlist_to_watched(owner_key, movie_id):
 
 
 def merge_watched_movies(anon_client_id, user_id):
-    """비로그인 브라우저 client_id에 저장된 시청 완료 영화를 로그인 계정(user:ID)으로 병합합니다."""
     cid = (anon_client_id or "").strip()
     if not cid or cid == "anonymous" or cid.startswith("user:"):
         return 0
@@ -916,7 +1222,6 @@ def merge_watched_movies(anon_client_id, user_id):
 
 
 def merge_wishlist_movies(anon_client_id, user_id):
-    """비로그인 브라우저에 저장된 보고 싶은 영화를 로그인 계정(user:ID)으로 병합합니다."""
     cid = (anon_client_id or "").strip()
     if not cid or cid == "anonymous" or cid.startswith("user:"):
         return 0
@@ -974,7 +1279,6 @@ def merge_wishlist_movies(anon_client_id, user_id):
 # -------------------------
 
 def get_implicit_genre_weights(owner_key):
-    """사용자가 추가한 시청 완료 + 보고 싶은 영화의 장르 분포를 0.0~1.0 가중치로 산출합니다."""
     if not owner_key:
         return {}
     p = _ph()
@@ -1021,6 +1325,7 @@ def query_personalized_candidates(
     owner_key=None,
     genre_id=None,
     excluded_genres=None,
+    preferred_providers=None,
     min_rating=0.0,
     preferred_languages=None,
     year_from=None,
@@ -1037,6 +1342,15 @@ def query_personalized_candidates(
         joins.append("INNER JOIN movie_genres mg ON mg.movie_id = m.id")
         wheres.append(f"mg.genre_id = {p}")
         params.append(int(genre_id))
+
+    if preferred_providers:
+        clean_prov = [int(pid) for pid in preferred_providers if str(pid).isdigit()]
+        if clean_prov:
+            placeholders = ", ".join([p] * len(clean_prov))
+            wheres.append(
+                f"m.id IN (SELECT movie_id FROM movie_ott_providers WHERE provider_id IN ({placeholders}))"
+            )
+            params.extend(clean_prov)
 
     if excluded_genres:
         clean_excl = [int(g) for g in excluded_genres if str(g).isdigit()]
@@ -1108,7 +1422,6 @@ def query_personalized_candidates(
 
 
 def query_recommendations(genre_id=None, year_from=None, year_to=None, client_id=None, limit=10):
-    """하위 호환용 기본 추천 조회 래퍼."""
     return query_personalized_candidates(
         owner_key=client_id,
         genre_id=genre_id,
@@ -1146,6 +1459,10 @@ def get_datacenter_stats():
         users_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM wishlist_movies")
         wish_cnt = cur.fetchone()["cnt"]
+        cur.execute("SELECT COUNT(*) AS cnt FROM movie_ott_providers")
+        ott_links_cnt = cur.fetchone()["cnt"]
+        cur.execute("SELECT COUNT(*) AS cnt FROM api_query_cache")
+        query_cache_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE trailer_checked = 1")
         trailer_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE ost_checked = 1")
@@ -1158,7 +1475,10 @@ def get_datacenter_stats():
         "genres_count": int(genres_cnt),
         "users_count": int(users_cnt),
         "wishlist_total": int(wish_cnt),
+        "ott_movie_links": int(ott_links_cnt),
+        "cached_queries": int(query_cache_cnt),
         "cached_trailers": int(trailer_cnt),
         "cached_osts": int(ost_cnt),
+        "api_usage": get_api_usage_stats(),
         "collector": dict(c_row) if c_row else None,
     }

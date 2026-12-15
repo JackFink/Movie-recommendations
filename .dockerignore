@@ -8,4 +8,5 @@ __pycache__
 venv
 .pytest_cache
 pgdata
+media_files
 image*.png

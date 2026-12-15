@@ -1,15 +1,17 @@
 import os
 import logging
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, send_file, abort
 from flask_cors import CORS
 
 import db
 import auth
+import media_store
 from tmdb_api_client import (
     get_tmdb_api_key,
     get_youtube_api_key,
     is_youtube_quota_available,
     get_genres,
+    get_kr_ott_providers,
     get_popular_movies,
     search_movies_tmdb,
     discover_movies,
@@ -36,12 +38,13 @@ def ensure_db_ready():
     global _db_initialized
     if not _db_initialized:
         db.init_db()
+        media_store.ensure_media_dirs()
         _db_initialized = True
 
 
 @app.after_request
-def apply_cors_and_pna_headers(response):
-    """GitHub Pages(HTTPS) 및 Chrome Local Network Access 프리플라이트 요청을 허용합니다."""
+def apply_cors_and_cache_headers(response):
+    """GitHub Pages(HTTPS), Chrome LNA 및 로컬 캐시 미디어 장기 캐시 헤더를 적용합니다."""
     if request.path.startswith("/api/"):
         origin = request.headers.get("Origin", "*")
         response.headers["Access-Control-Allow-Origin"] = origin
@@ -49,12 +52,13 @@ def apply_cors_and_pna_headers(response):
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Client-Id, Authorization"
         response.headers["Access-Control-Allow-Private-Network"] = "true"
+        if request.path.startswith("/api/media/") and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=2592000, immutable"
     return response
 
 
 @app.route("/", methods=["GET"])
 def serve_index():
-    """docs/index.html 정적 문서를 직접 서빙합니다."""
     return send_from_directory(DOCS_DIR, "index.html")
 
 
@@ -89,7 +93,6 @@ def _get_authenticated_user():
 
 
 def _resolve_owner_key():
-    """로그인된 회원이면 'user:{id}', 비로그인이면 브라우저 'client_id'를 반환합니다."""
     user = _get_authenticated_user()
     if user:
         return f"user:{user['id']}"
@@ -126,12 +129,31 @@ def _sync_guest_data_to_user(anon_client_id, user_id):
     }
 
 
-def _enrich_movie(movie, genre_map, include_ost=True):
+def _enrich_movie(movie, genre_map, ott_map=None, include_ost=True):
     mid = movie["id"]
     movie["genre_names"] = [genre_map.get(gid, "기타") for gid in movie.get("genre_ids", [])]
 
-    # 1. 공식 예고편 (TMDB Videos API 캐시 우선 -> YouTube 할당량 0 소모)
-    if not movie.get("trailer_checked"):
+    # 로컬 디스크 캐시 포스터 경로 부여
+    movie["poster_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w500")
+    movie["poster_small_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w200")
+
+    # OTT 제공 배지 매핑
+    providers = []
+    for p in (ott_map or {}).get(mid, []):
+        providers.append(
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "logo_path": p.get("logo_path"),
+                "logo_cache_url": media_store.build_logo_cache_url(p.get("logo_path")),
+            }
+        )
+    movie["ott_providers"] = providers
+
+    # 1. 공식 예고편 (DB 영구 캐시 히트 시 TMDB API 재호출 0회)
+    if movie.get("trailer_checked"):
+        db.record_api_metric("tmdb", hit=True)
+    else:
         trailer = get_movie_trailer(mid) if get_tmdb_api_key() else None
         if get_tmdb_api_key():
             db.save_trailer_cache(mid, trailer)
@@ -141,21 +163,23 @@ def _enrich_movie(movie, genre_map, include_ost=True):
             movie["trailer_thumbnail"] = trailer["thumbnail"]
 
     if movie.get("trailer_id"):
-        movie["youtube_id"] = movie["trailer_id"]
-        movie["youtube_link"] = f"https://www.youtube.com/watch?v={movie['trailer_id']}"
+        vid = movie["trailer_id"]
+        movie["youtube_id"] = vid
+        movie["youtube_link"] = f"https://www.youtube.com/watch?v={vid}"
         movie["youtube_title"] = movie.get("trailer_title") or f"{movie['title']} 예고편"
-        movie["youtube_thumbnail"] = (
-            movie.get("trailer_thumbnail")
-            or f"https://i.ytimg.com/vi/{movie['trailer_id']}/hqdefault.jpg"
-        )
+        movie["youtube_thumbnail"] = movie.get("trailer_thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        movie["youtube_thumb_cache_url"] = media_store.build_yt_thumb_cache_url(vid)
     else:
         movie["youtube_id"] = None
         movie["youtube_link"] = None
         movie["youtube_title"] = None
         movie["youtube_thumbnail"] = None
+        movie["youtube_thumb_cache_url"] = None
 
-    # 2. 공식 OST (DB 영구 캐시 우선 -> 캐시 미스 시에만 YouTube API 최소 호출)
-    if not movie.get("ost_checked") and include_ost and is_youtube_quota_available():
+    # 2. 공식 OST (DB 영구 캐시 히트 시 YouTube API 100유닛 호출 완전 절약)
+    if movie.get("ost_checked"):
+        db.record_api_metric("youtube", hit=True)
+    elif include_ost and is_youtube_quota_available():
         ost_query = f"{movie['title']} Official OST"
         ost_results = search_youtube(ost_query, max_results=1, official_only=True)
         if is_youtube_quota_available():
@@ -168,36 +192,46 @@ def _enrich_movie(movie, genre_map, include_ost=True):
                 movie["ost_checked"] = 1
 
     if movie.get("ost_id"):
-        movie["ost_youtube_id"] = movie["ost_id"]
-        movie["ost_youtube_link"] = f"https://www.youtube.com/watch?v={movie['ost_id']}"
+        oid = movie["ost_id"]
+        movie["ost_youtube_id"] = oid
+        movie["ost_youtube_link"] = f"https://www.youtube.com/watch?v={oid}"
         movie["ost_youtube_title"] = movie.get("ost_title") or f"{movie['title']} OST"
-        movie["ost_youtube_thumbnail"] = (
-            movie.get("ost_thumbnail")
-            or f"https://i.ytimg.com/vi/{movie['ost_id']}/hqdefault.jpg"
-        )
+        movie["ost_youtube_thumbnail"] = movie.get("ost_thumbnail") or f"https://i.ytimg.com/vi/{oid}/hqdefault.jpg"
+        movie["ost_thumb_cache_url"] = media_store.build_yt_thumb_cache_url(oid)
     else:
         movie["ost_youtube_id"] = None
         movie["ost_youtube_link"] = None
         movie["ost_youtube_title"] = None
         movie["ost_youtube_thumbnail"] = None
+        movie["ost_thumb_cache_url"] = None
 
     return movie
 
 
-def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, quick_genre_id, wishlist_ids):
+def _score_and_rank_candidates(
+    candidates, prefs, implicit_weights, genre_map, ott_map, quick_genre_id, wishlist_ids
+):
     if not candidates:
         return []
 
     max_pop = max((float(c.get("popularity") or 1.0) for c in candidates), default=1.0) or 1.0
     pref_set = set(prefs.get("preferred_genres") or [])
+    pref_ott_set = set(prefs.get("preferred_providers") or [])
     mode = prefs.get("taste_mode") or "balanced"
 
     scored = []
     for raw in candidates:
         m = dict(raw)
+        mid = m["id"]
         gids = m.get("genre_ids") or []
         matched_pref = [g for g in gids if g in pref_set]
         reasons = []
+
+        # 구독 OTT 제공 일치 태그
+        movie_otts = (ott_map or {}).get(mid, [])
+        matched_otts = [o["name"] for o in movie_otts if o["id"] in pref_ott_set]
+        if matched_otts:
+            reasons.append("구독 OTT: " + "·".join(matched_otts[:2]))
 
         # 1. 명시적 선호 장르 가중치
         if pref_set and not quick_genre_id:
@@ -223,7 +257,7 @@ def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, q
             if genre_map.get(top_gid):
                 reasons.append(f"내 취향({genre_map[top_gid]})")
 
-        # 3. 추천 성향(Taste Mode)별 품질·인기도·최신성 점수
+        # 3. 추천 성향별 점수
         pop_norm = min(1.0, float(m.get("popularity") or 0.0) / max_pop)
         vote_avg = float(m.get("vote_average") or 0.0)
         vote_cnt = int(m.get("vote_count") or 0)
@@ -236,18 +270,22 @@ def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, q
                 reasons.append("인기 트렌드")
         elif mode == "acclaimed":
             mode_score = eff_rating * 6.0 + pop_norm * 10.0
-            if vote_avg >= 7.3:
+            if vote_avg >= 7.3 and len(reasons) < 2:
                 reasons.append(f"고평점 ★{vote_avg:.1f}")
         elif mode == "hidden_gem":
-            gem_bonus = 12.0 if (15 <= vote_cnt <= 2500 and vote_avg >= 7.0) or (vote_cnt == 0 and vote_avg >= 7.5) else 0.0
+            gem_bonus = (
+                12.0
+                if (15 <= vote_cnt <= 2500 and vote_avg >= 7.0) or (vote_cnt == 0 and vote_avg >= 7.5)
+                else 0.0
+            )
             mode_score = eff_rating * 5.5 + gem_bonus + (1.0 - pop_norm * 0.5) * 8.0
-            if gem_bonus > 0:
+            if gem_bonus > 0 and len(reasons) < 2:
                 reasons.append("숨은 명작")
         elif mode == "latest":
             rel_year = int(m.get("release_year") or 2000)
             recency = max(0.0, min(30.0, (rel_year - 2000) * 1.15))
             mode_score = recency * 1.6 + pop_norm * 15.0 + eff_rating * 1.5
-            if rel_year >= 2025:
+            if rel_year >= 2025 and len(reasons) < 2:
                 reasons.append(f"{rel_year} 최신작")
         else:
             mode_score = pop_norm * 26.0 + eff_rating * 3.0
@@ -256,7 +294,7 @@ def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, q
 
         m["match_score"] = round(pref_score + imp_score + mode_score, 2)
         m["match_reasons"] = reasons[:2]
-        m["is_wishlisted"] = m["id"] in wishlist_ids
+        m["is_wishlisted"] = mid in wishlist_ids
         scored.append(m)
 
     scored.sort(key=lambda x: (x["match_score"], float(x.get("popularity") or 0.0)), reverse=True)
@@ -264,7 +302,44 @@ def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, q
 
 
 # -------------------------
-# 헬스체크 및 인증(Auth) API
+# 로컬 디스크 썸네일 캐시 스트리밍 API
+# -------------------------
+
+@app.route("/api/media/poster/<size>/<filename>", methods=["GET", "OPTIONS"])
+def api_media_poster(size, filename):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    local_path, mime = media_store.get_or_cache_poster(size, filename)
+    if not local_path:
+        abort(404)
+    return send_file(local_path, mimetype=mime, max_age=2592000)
+
+
+@app.route("/api/media/logo/<filename>", methods=["GET", "OPTIONS"])
+def api_media_logo(filename):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    local_path, mime = media_store.get_or_cache_logo(filename)
+    if not local_path:
+        abort(404)
+    return send_file(local_path, mimetype=mime, max_age=2592000)
+
+
+@app.route("/api/media/yt/<video_id>", methods=["GET", "OPTIONS"])
+def api_media_yt(video_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    local_path, mime = media_store.get_or_cache_yt_thumb(video_id)
+    if not local_path:
+        abort(404)
+    return send_file(local_path, mimetype=mime, max_age=2592000)
+
+
+# -------------------------
+# 헬스체크 · 캐시 절감 통계 · 인증 API
 # -------------------------
 
 @app.route("/api/health", methods=["GET", "OPTIONS"])
@@ -274,6 +349,7 @@ def api_health():
     try:
         ensure_db_ready()
         stats = db.get_datacenter_stats()
+        stats["media_storage"] = media_store.get_media_storage_stats()
         return jsonify(
             {
                 "status": "ok",
@@ -287,6 +363,16 @@ def api_health():
     except Exception as exc:
         logger.exception("헬스체크 오류: %s", exc)
         return jsonify({"status": "error", "message": str(exc)}), 500
+
+
+@app.route("/api/cache/stats", methods=["GET", "OPTIONS"])
+def api_cache_stats():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    dc = db.get_datacenter_stats()
+    dc["media_storage"] = media_store.get_media_storage_stats()
+    return jsonify(dc)
 
 
 @app.route("/api/auth/config", methods=["GET", "OPTIONS"])
@@ -436,7 +522,105 @@ def api_auth_me():
 
 
 # -------------------------
-# 취향 · 장르 설정 API
+# OTT 제공사 및 OTT별 실시간 인기 목록 API
+# -------------------------
+
+@app.route("/api/ott/providers", methods=["GET", "OPTIONS"])
+def api_ott_providers():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    providers = db.fetch_ott_providers()
+    if get_tmdb_api_key() and all(not p.get("logo_path") for p in providers):
+        kr_list = get_kr_ott_providers()
+        if kr_list:
+            db.upsert_ott_provider_logos(kr_list)
+            providers = db.fetch_ott_providers()
+
+    for p in providers:
+        p["logo_cache_url"] = media_store.build_logo_cache_url(p.get("logo_path"))
+    return jsonify(providers)
+
+
+@app.route("/api/ott/popular", methods=["GET", "OPTIONS"])
+def api_ott_popular():
+    """선택한 한국 OTT 플랫폼에서 지금 인기 있는 영화 TOP 목록을 DB 캐시 우선으로 반환합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    provider_id = _parse_optional_int(request.args.get("provider_id"))
+    if not provider_id:
+        return jsonify({"error": "유효한 OTT provider_id가 필요합니다."}), 400
+
+    exclude_watched = request.args.get("exclude_watched", "true").lower() != "false"
+    include_ost = request.args.get("include_ost", "false").lower() == "true"
+    limit = min(max(_parse_optional_int(request.args.get("limit")) or 10, 1), 20)
+    owner_key = _resolve_owner_key()
+
+    _, genre_map = _ensure_genres_map()
+
+    rows = db.query_ott_popular_movies(
+        provider_id=provider_id,
+        owner_key=owner_key,
+        exclude_watched=exclude_watched,
+        limit=limit,
+    )
+
+    if len(rows) < limit and get_tmdb_api_key():
+        for page in range(1, 3):
+            discovered = discover_movies(
+                with_watch_providers=[provider_id],
+                watch_region="KR",
+                watch_monetization="flatrate",
+                taste_mode="popular",
+                page=page,
+            )
+            results = discovered.get("results", [])
+            if not results:
+                break
+            db.upsert_movies(results)
+            db.upsert_movie_ott_links(provider_id, results, start_rank=(page - 1) * 20 + 1)
+            rows = db.query_ott_popular_movies(
+                provider_id=provider_id,
+                owner_key=owner_key,
+                exclude_watched=exclude_watched,
+                limit=limit,
+            )
+            if len(rows) >= limit or page >= discovered.get("total_pages", 1):
+                break
+
+    movie_ids = [r["id"] for r in rows]
+    ott_map = db.get_ott_map_for_movies(movie_ids)
+    watched_ids = db.get_watched_id_set(owner_key)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+    providers_by_id = {p["id"]: p["name"] for p in db.fetch_ott_providers()}
+    ott_name = providers_by_id.get(provider_id, "OTT")
+
+    enriched = []
+    for idx, r in enumerate(rows):
+        m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, include_ost=include_ost)
+        m["is_watched"] = m["id"] in watched_ids
+        m["is_wishlisted"] = m["id"] in wishlist_ids
+        rank_num = r.get("rank_order") or (idx + 1)
+        m["match_reasons"] = [f"{ott_name} 인기 #{rank_num}"]
+        enriched.append(m)
+
+    return jsonify(
+        {
+            "provider_id": provider_id,
+            "provider_name": ott_name,
+            "exclude_watched": exclude_watched,
+            "count": len(enriched),
+            "watched_count": len(watched_ids),
+            "wishlist_count": len(wishlist_ids),
+            "movies": enriched,
+        }
+    )
+
+
+# -------------------------
+# 취향 · 장르 · 구독 OTT 설정 API
 # -------------------------
 
 @app.route("/api/preferences", methods=["GET", "POST", "PUT", "OPTIONS"])
@@ -478,7 +662,6 @@ def api_genres():
 
 @app.route("/api/movies/search", methods=["GET", "OPTIONS"])
 def api_movies_search():
-    """영화 제목으로 검색하여 시청 완료 또는 보고 싶은 영화에 선택·추가할 후보를 반환합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -510,13 +693,15 @@ def api_movies_search():
         if not mid or not title:
             continue
         gids = [int(g) for g in (m.get("genre_ids") or []) if str(g).isdigit()]
+        poster = m.get("poster_path")
         formatted.append(
             {
                 "id": int(mid),
                 "title": title,
                 "original_title": m.get("original_title") or "",
                 "release_date": m.get("release_date") or "",
-                "poster_path": m.get("poster_path"),
+                "poster_path": poster,
+                "poster_small_cache_url": media_store.build_poster_cache_url(poster, "w200"),
                 "vote_average": float(m.get("vote_average") or 0.0),
                 "overview": m.get("overview") or "",
                 "genre_ids": gids,
@@ -531,12 +716,14 @@ def api_movies_search():
 
 def _refill_candidates_from_tmdb(quick_genre_id, prefs, eff_year_from, eff_year_to):
     langs = prefs.get("preferred_languages") or [None]
+    prov_list = prefs.get("preferred_providers") or None
     for lang in langs[:3]:
         for page in range(1, 3):
             discovered = discover_movies(
                 genre_id=quick_genre_id,
                 preferred_genres=prefs.get("preferred_genres"),
                 excluded_genres=prefs.get("excluded_genres"),
+                with_watch_providers=prov_list,
                 taste_mode=prefs.get("taste_mode", "balanced"),
                 min_rating=prefs.get("min_rating"),
                 original_language=lang,
@@ -548,13 +735,14 @@ def _refill_candidates_from_tmdb(quick_genre_id, prefs, eff_year_from, eff_year_
             if not items:
                 break
             db.upsert_movies(items)
+            if prov_list and len(prov_list) == 1:
+                db.upsert_movie_ott_links(prov_list[0], items, start_rank=(page - 1) * 20 + 100)
             if page >= discovered.get("total_pages", 1):
                 break
 
 
 @app.route("/api/recommendations", methods=["GET", "OPTIONS"])
 def api_recommendations():
-    """취향·장르 설정, 시청 완료 제외, 보고 싶은 영화 상태를 반영한 맞춤 영화 10선을 반환합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -584,6 +772,7 @@ def api_recommendations():
         owner_key=owner_key,
         genre_id=quick_genre_id,
         excluded_genres=prefs.get("excluded_genres"),
+        preferred_providers=prefs.get("preferred_providers"),
         min_rating=prefs.get("min_rating", 0.0),
         preferred_languages=prefs.get("preferred_languages"),
         year_from=eff_year_from,
@@ -601,10 +790,18 @@ def api_recommendations():
 
     if matching_cnt < max(limit, 12) and get_tmdb_api_key():
         _refill_candidates_from_tmdb(quick_genre_id, prefs, eff_year_from, eff_year_to)
+        # 여러 구독 OTT가 선택된 경우 각 OTT별로도 캐시 보충하여 DB 내 매핑 보장
+        for pid in (prefs.get("preferred_providers") or [])[:4]:
+            d_ott = discover_movies(with_watch_providers=[pid], watch_region="KR", page=1)
+            if d_ott.get("results"):
+                db.upsert_movies(d_ott["results"])
+                db.upsert_movie_ott_links(pid, d_ott["results"], start_rank=1)
+
         candidates = db.query_personalized_candidates(
             owner_key=owner_key,
             genre_id=quick_genre_id,
             excluded_genres=prefs.get("excluded_genres"),
+            preferred_providers=prefs.get("preferred_providers"),
             min_rating=prefs.get("min_rating", 0.0),
             preferred_languages=prefs.get("preferred_languages"),
             year_from=eff_year_from,
@@ -616,17 +813,19 @@ def api_recommendations():
     implicit_weights = db.get_implicit_genre_weights(owner_key)
     wishlist_ids = db.get_wishlist_id_set(owner_key)
     watched_ids = db.get_watched_id_set(owner_key)
+    cand_ott_map = db.get_ott_map_for_movies([c["id"] for c in candidates])
 
     ranked = _score_and_rank_candidates(
         candidates=candidates,
         prefs=prefs,
         implicit_weights=implicit_weights,
         genre_map=genre_map,
+        ott_map=cand_ott_map,
         quick_genre_id=quick_genre_id,
         wishlist_ids=wishlist_ids,
     )[:limit]
 
-    enriched = [_enrich_movie(m, genre_map, include_ost=include_ost) for m in ranked]
+    enriched = [_enrich_movie(m, genre_map, ott_map=cand_ott_map, include_ost=include_ost) for m in ranked]
 
     return jsonify(
         {
@@ -648,7 +847,6 @@ def api_recommendations():
 
 @app.route("/api/movies/<int:movie_id>/ost", methods=["GET", "OPTIONS"])
 def api_movie_ost(movie_id):
-    """특정 영화의 공식 OST를 온디맨드 조회·캐싱합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -656,16 +854,19 @@ def api_movie_ost(movie_id):
     title = (request.args.get("title") or "").strip()
     cached = db.get_media_cache(movie_id)
     if cached and cached.get("ost_checked"):
+        db.record_api_metric("youtube", hit=True)
         if cached.get("ost_id"):
+            oid = cached["ost_id"]
             return jsonify(
                 {
                     "found": True,
                     "cached": True,
                     "ost": {
-                        "id": cached["ost_id"],
+                        "id": oid,
                         "title": cached.get("ost_title"),
                         "thumbnail": cached.get("ost_thumbnail"),
-                        "link": f"https://www.youtube.com/watch?v={cached['ost_id']}",
+                        "thumb_cache_url": media_store.build_yt_thumb_cache_url(oid),
+                        "link": f"https://www.youtube.com/watch?v={oid}",
                     },
                 }
             )
@@ -681,6 +882,8 @@ def api_movie_ost(movie_id):
     if is_youtube_quota_available():
         ost_item = results[0] if results else None
         db.save_ost_cache(movie_id, ost_item)
+        if ost_item:
+            ost_item["thumb_cache_url"] = media_store.build_yt_thumb_cache_url(ost_item["id"])
         return jsonify({"found": bool(ost_item), "cached": False, "ost": ost_item})
 
     return jsonify({"found": False, "reason": "youtube_quota_exceeded", "ost": None})
@@ -695,6 +898,8 @@ def api_watched():
 
     if request.method == "GET":
         items = db.list_watched_movies(owner_key)
+        for it in items:
+            it["poster_small_cache_url"] = media_store.build_poster_cache_url(it.get("poster_path"), "w200")
         return jsonify({"owner_key": owner_key, "count": len(items), "items": items})
 
     if request.method == "POST":
@@ -764,7 +969,6 @@ def api_watched_delete_one(movie_id):
 
 @app.route("/api/wishlist", methods=["GET", "POST", "DELETE", "OPTIONS"])
 def api_wishlist():
-    """보고 싶은 영화 목록 조회·추가(단건/다중)·전체 비우기 API."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -773,13 +977,11 @@ def api_wishlist():
     if request.method == "GET":
         items = db.list_wishlist_movies(owner_key)
         for item in items:
+            item["poster_small_cache_url"] = media_store.build_poster_cache_url(item.get("poster_path"), "w200")
             if item.get("trailer_id"):
                 item["youtube_id"] = item["trailer_id"]
                 item["youtube_title"] = item.get("trailer_title") or f"{item['movie_title']} 공식 예고편"
-                item["youtube_thumbnail"] = (
-                    item.get("trailer_thumbnail")
-                    or f"https://i.ytimg.com/vi/{item['trailer_id']}/hqdefault.jpg"
-                )
+                item["youtube_thumb_cache_url"] = media_store.build_yt_thumb_cache_url(item["trailer_id"])
             else:
                 item["youtube_id"] = None
         return jsonify({"owner_key": owner_key, "count": len(items), "items": items})
@@ -821,7 +1023,6 @@ def api_wishlist_delete_one(movie_id):
 
 @app.route("/api/wishlist/<int:movie_id>/complete", methods=["POST", "OPTIONS"])
 def api_wishlist_complete(movie_id):
-    """보고 싶은 영화 목록에서 시청 완료 목록으로 원클릭 이동합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()

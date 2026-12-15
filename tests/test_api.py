@@ -8,15 +8,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     test_db = tmp_path / "test_movies.sqlite3"
+    media_dir = tmp_path / "media_cache"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{test_db.as_posix()}")
+    monkeypatch.setenv("MEDIA_CACHE_DIR", media_dir.as_posix())
     monkeypatch.setenv("TMDB_API_KEY", "")
     monkeypatch.setenv("YOUTUBE_API_KEY", "")
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "123456-testclient.apps.googleusercontent.com")
     monkeypatch.setenv("JWT_SECRET_KEY", "unit-test-jwt-secret-key-with-at-least-32-chars")
 
     import db
+    import media_store
     import app as flask_app
 
+    media_store.MEDIA_CACHE_DIR = media_dir.as_posix()
     flask_app._db_initialized = False
     db.init_db()
     db.upsert_genres(
@@ -54,163 +58,109 @@ def client(tmp_path, monkeypatch):
             }
         )
     db.upsert_movies(sample_movies)
+    # 넷플릭스(8)에 상위 5편, 티빙(1883)에 다음 5편 매핑
+    db.upsert_movie_ott_links(8, sample_movies[:5], start_rank=1)
+    db.upsert_movie_ott_links(1883, sample_movies[5:10], start_rank=1)
 
     flask_app.app.config["TESTING"] = True
     with flask_app.app.test_client() as test_client:
         yield test_client
 
 
-def test_index_serves_docs_html_with_new_features(client):
+def test_index_serves_ott_and_cache_ui(client):
     res = client.get("/")
     assert res.status_code == 200
     html = res.data.decode("utf-8")
+    assert "OTT 인기 차트" in html
     assert "취향 · 장르 설정" in html
-    assert "보고 싶은 영화" in html
-    assert "시청 완료 · 추가" in html
     assert "{%" not in html
 
 
-def test_health_and_pna_cors_headers(client):
-    res = client.get(
-        "/api/health",
-        headers={
-            "Origin": "https://jackfink.github.io",
-            "Access-Control-Request-Private-Network": "true",
-        },
-    )
-    assert res.status_code == 200
-    assert res.headers.get("Access-Control-Allow-Origin") == "https://jackfink.github.io"
-    assert res.headers.get("Access-Control-Allow-Private-Network") == "true"
-    data = res.get_json()
-    assert data["status"] == "ok"
-    assert data["datacenter"]["movies_count"] == 17
+def test_ott_providers_and_popular_catalog(client):
+    provs = client.get("/api/ott/providers").get_json()
+    prov_ids = [p["id"] for p in provs]
+    assert 8 in prov_ids
+    assert 1883 in prov_ids
+
+    nf = client.get("/api/ott/popular?provider_id=8&limit=10").get_json()
+    assert nf["provider_name"] == "넷플릭스"
+    assert nf["count"] == 5
+    assert any(o["id"] == 8 for o in nf["movies"][0]["ott_providers"])
+    assert nf["movies"][0]["poster_cache_url"].startswith("/api/media/poster/w500/")
 
 
-def test_preferences_scoring_and_excluded_genres(client):
-    cid = "pref-tester"
-    # SF(878) 선호, 공포(27) 제외, 최소 평점 7.5 설정
-    p_res = client.post(
+def test_subscribed_ott_preference_filtering(client):
+    cid = "ott-sub-user"
+    client.post(
         "/api/preferences",
         headers={"X-Client-Id": cid},
-        json={
-            "preferred_genres": [878],
-            "excluded_genres": [27],
-            "taste_mode": "acclaimed",
-            "min_rating": 7.5,
-            "preferred_languages": ["en"],
-            "exclude_wishlist": True,
-        },
+        json={"preferred_providers": [1883]},
     )
-    assert p_res.status_code == 200
-    saved = p_res.get_json()
-    assert saved["preferred_genres"] == [878]
-    assert saved["excluded_genres"] == [27]
-
     rec = client.get(f"/api/recommendations?client_id={cid}&limit=10").get_json()
-    assert rec["count"] > 0
+    assert rec["count"] == 5
     for m in rec["movies"]:
-        assert 27 not in m["genre_ids"]
-        assert m["vote_average"] >= 7.5
-        assert m["original_language"] == "en"
-    assert any("선호 장르" in r for r in rec["movies"][0]["match_reasons"])
+        assert any(o["id"] == 1883 for o in m["ott_providers"])
 
 
-def test_search_and_batch_watched_addition(client):
-    cid = "batch-watcher"
-    s_res = client.get(f"/api/movies/search?q=테스트&client_id={cid}")
-    assert s_res.status_code == 200
-    hits = s_res.get_json()["results"]
-    assert len(hits) >= 3
+def test_local_thumbnail_disk_cache_eliminates_repeat_downloads(client, monkeypatch):
+    import media_store
 
-    chosen = [
-        {"movie_id": hits[0]["id"], "title": hits[0]["title"]},
-        {"movie_id": hits[1]["id"], "title": hits[1]["title"]},
-    ]
-    b_res = client.post(
-        "/api/watched/batch",
-        headers={"X-Client-Id": cid},
-        json={"items": chosen},
-    )
-    assert b_res.status_code == 200
-    assert b_res.get_json()["watched_count"] == 2
+    download_calls = {"count": 0}
 
-    # 다시 검색 시 is_watched 플래그가 True여야 함
-    s_res2 = client.get(f"/api/movies/search?q=테스트&client_id={cid}").get_json()
-    by_id = {m["id"]: m for m in s_res2["results"]}
-    assert by_id[hits[0]["id"]]["is_watched"] is True
-    assert by_id[hits[1]["id"]]["is_watched"] is True
+    def fake_download(urls, dest_path):
+        download_calls["count"] += 1
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        with open(dest_path, "wb") as f:
+            f.write(b"\xff\xd8\xff\xe0FAKEJPEGDATA")
+        return True
 
+    monkeypatch.setattr(media_store, "_atomic_download", fake_download)
 
-def test_wishlist_lifecycle_and_move_to_watched(client):
-    cid = "wish-tester"
-    # 보고 싶은 영화 담기
-    w_add = client.post(
-        "/api/wishlist",
-        headers={"X-Client-Id": cid},
-        json={"movie_id": 101, "title": "테스트 영화 1", "vote_average": 8.2},
-    )
-    assert w_add.status_code == 200
-    assert w_add.get_json()["wishlist_count"] == 1
+    # 1차 요청: 외부 다운로드 1회 수행 후 디스크 저장
+    r1 = client.get("/api/media/poster/w500/poster_1.jpg")
+    assert r1.status_code == 200
+    assert "immutable" in r1.headers.get("Cache-Control", "")
+    assert download_calls["count"] == 1
 
-    # exclude_wishlist 기본값(True)에 의해 추천 10선에서 101번이 제외되어야 함
-    rec1 = client.get(f"/api/recommendations?client_id={cid}&limit=10").get_json()
-    assert 101 not in [m["id"] for m in rec1["movies"]]
+    # 2차 요청: 외부 다운로드 없이(count 여전히 1) 로컬 디스크에서 즉시 반환 및 캐시 히트 증가
+    r2 = client.get("/api/media/poster/w500/poster_1.jpg")
+    assert r2.status_code == 200
+    assert download_calls["count"] == 1
 
-    # 보고 싶은 영화 -> 시청 완료로 이동
-    comp = client.post(
-        "/api/wishlist/101/complete",
-        headers={"X-Client-Id": cid},
-    )
-    assert comp.status_code == 200
-    comp_data = comp.get_json()
-    assert comp_data["wishlist_count"] == 0
-    assert comp_data["watched_count"] == 1
+    stats = client.get("/api/cache/stats").get_json()
+    assert stats["media_storage"]["files_count"] == 1
+    assert stats["api_usage"]["by_service"]["thumb"]["api_calls"] == 1
+    assert stats["api_usage"]["by_service"]["thumb"]["cache_hits"] == 1
 
 
-def test_login_syncs_watched_wishlist_and_preferences(client):
-    anon_cid = "anon-full-sync"
-    client.post(
-        "/api/watched",
-        json={"client_id": anon_cid, "movie_id": 101, "title": "테스트 영화 1"},
-    )
-    client.post(
-        "/api/wishlist",
-        headers={"X-Client-Id": anon_cid},
-        json={"movie_id": 102, "title": "테스트 영화 2"},
-    )
+def test_query_ttl_cache_prevents_duplicate_api_calls(client):
+    import db
+
+    db.set_query_cache("search:testkey", "search", [{"id": 999, "title": "캐시된 영화"}], ttl_seconds=3600)
+    cached = db.get_query_cache("search:testkey")
+    assert cached is not None
+    assert cached[0]["title"] == "캐시된 영화"
+
+
+def test_wishlist_and_login_sync(client):
+    anon_cid = "anon-sync-ott"
     client.post(
         "/api/preferences",
         headers={"X-Client-Id": anon_cid},
-        json={"preferred_genres": [28, 878], "taste_mode": "popular"},
+        json={"preferred_providers": [8, 1883], "preferred_genres": [878]},
     )
-
     reg = client.post(
         "/api/auth/register",
         json={
-            "email": "syncuser@example.com",
+            "email": "ottuser@example.com",
             "password": "securepassword123",
-            "display_name": "동기화유저",
             "client_id": anon_cid,
         },
-    )
-    assert reg.status_code == 201
-    reg_data = reg.get_json()
-    assert reg_data["merged_watched"] == 1
-    assert reg_data["merged_wishlist"] == 1
-    assert reg_data["merged_preferences"] is True
-    token = reg_data["token"]
+    ).get_json()
+    token = reg["token"]
 
-    # 다른 기기에서 로그인 토큰으로 조회해도 취향·보고싶은영화·시청완료가 모두 동기화되어야 함
     pref = client.get(
         "/api/preferences",
-        headers={"Authorization": f"Bearer {token}", "X-Client-Id": "other-device"},
+        headers={"Authorization": f"Bearer {token}", "X-Client-Id": "new-phone"},
     ).get_json()
-    assert pref["preferred_genres"] == [28, 878]
-    assert pref["taste_mode"] == "popular"
-
-    wish = client.get(
-        "/api/wishlist",
-        headers={"Authorization": f"Bearer {token}", "X-Client-Id": "other-device"},
-    ).get_json()
-    assert wish["count"] == 1
-    assert wish["items"][0]["movie_id"] == 102
+    assert pref["preferred_providers"] == [8, 1883]

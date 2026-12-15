@@ -1,9 +1,13 @@
 import os
+import json
 import time
+import hashlib
 import logging
 from datetime import date
 import requests
 from dotenv import load_dotenv
+
+import db
 
 load_dotenv()
 
@@ -55,38 +59,90 @@ def is_youtube_quota_available():
     return bool(get_youtube_api_key()) and time.time() >= _youtube_quota_cooldown_until
 
 
+def _make_cache_key(prefix, params_dict):
+    safe_copy = {k: v for k, v in sorted(params_dict.items()) if k != "api_key"}
+    digest = hashlib.sha256(json.dumps(safe_copy, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    return f"{prefix}:{digest}"
+
+
 def get_genres(language="ko-KR"):
     """TMDB에서 영화 장르 목록을 가져옵니다."""
     api_key = get_tmdb_api_key()
     if not api_key:
-        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
         return []
+
+    cache_key = f"genres:{language}"
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
 
     endpoint = f"{BASE_URL}/genre/movie/list"
     params = {"api_key": api_key, "language": language}
     try:
+        db.record_api_metric("tmdb", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
-        return response.json().get("genres", [])
+        genres = response.json().get("genres", [])
+        if genres:
+            db.set_query_cache(cache_key, "genres", genres, ttl_seconds=604800)
+        return genres
     except requests.exceptions.RequestException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", "network_error")
         logger.error("장르 목록 조회 오류 (status=%s)", status)
         return []
 
 
-def get_popular_movies(page=1, language="ko-KR"):
-    """TMDB에서 인기 영화 목록을 가져옵니다."""
+def get_kr_ott_providers(language="ko-KR"):
+    """한국(watch_region=KR) 기준 OTT 스트리밍 제공사 목록을 조회·캐싱합니다."""
     api_key = get_tmdb_api_key()
     if not api_key:
-        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
         return []
+
+    cache_key = f"ott_providers:KR:{language}"
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
+
+    endpoint = f"{BASE_URL}/watch/providers/movie"
+    params = {"api_key": api_key, "language": language, "watch_region": "KR"}
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        results = response.json().get("results", [])
+        if results:
+            db.set_query_cache(cache_key, "ott_providers", results, ttl_seconds=604800)
+        return results
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("OTT 제공사 조회 오류 (status=%s)", status)
+        return []
+
+
+def get_popular_movies(page=1, language="ko-KR"):
+    """TMDB에서 인기 영화 목록을 조회합니다 (12시간 쿼리 캐시 적용)."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return []
+
+    cache_key = f"popular:{language}:p{int(page)}"
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
 
     endpoint = f"{BASE_URL}/movie/popular"
     params = {"api_key": api_key, "language": language, "page": page}
     try:
+        db.record_api_metric("tmdb", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
-        return response.json().get("results", [])
+        results = response.json().get("results", [])
+        if results:
+            db.set_query_cache(cache_key, "popular", results, ttl_seconds=43200)
+        return results
     except requests.exceptions.RequestException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", "network_error")
         logger.error("인기 영화 조회 오류 (page=%s, status=%s)", page, status)
@@ -94,24 +150,34 @@ def get_popular_movies(page=1, language="ko-KR"):
 
 
 def search_movies_tmdb(query, page=1, language="ko-KR"):
-    """TMDB에서 영화 제목 키워드로 영화를 검색합니다."""
+    """영화 제목 키워드로 영화를 검색합니다 (24시간 쿼리 캐시 적용)."""
     api_key = get_tmdb_api_key()
     q = (query or "").strip()
     if not api_key or not q:
         return []
 
-    endpoint = f"{BASE_URL}/search/movie"
     params = {
         "api_key": api_key,
         "language": language,
-        "query": q,
-        "page": page,
+        "query": q.lower(),
+        "page": int(page),
         "include_adult": "false",
     }
+    cache_key = _make_cache_key("search", params)
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
+
+    endpoint = f"{BASE_URL}/search/movie"
+    params["query"] = q
     try:
+        db.record_api_metric("tmdb", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
-        return response.json().get("results", [])
+        results = response.json().get("results", [])
+        db.set_query_cache(cache_key, "search", results, ttl_seconds=86400)
+        return results
     except requests.exceptions.RequestException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", "network_error")
         logger.error("TMDB 영화 검색 오류 (status=%s)", status)
@@ -122,6 +188,9 @@ def discover_movies(
     genre_id=None,
     preferred_genres=None,
     excluded_genres=None,
+    with_watch_providers=None,
+    watch_region="KR",
+    watch_monetization="flatrate",
     taste_mode="balanced",
     min_rating=None,
     original_language=None,
@@ -130,10 +199,9 @@ def discover_movies(
     page=1,
     language="ko-KR",
 ):
-    """TMDB Discover 엔드포인트로 다중 선호 장르·제외 장르·평점·언어·성향 조건의 영화를 조회합니다."""
+    """TMDB Discover 엔드포인트로 OTT·다중 장르·취향 조건 영화를 조회·캐싱합니다 (12시간 TTL)."""
     api_key = get_tmdb_api_key()
     if not api_key:
-        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
         return {"results": [], "page": page, "total_pages": 0}
 
     sort_map = {
@@ -152,15 +220,22 @@ def discover_movies(
         "sort_by": sort_by,
         "include_adult": "false",
         "include_video": "false",
-        "page": page,
+        "page": int(page),
     }
+
+    if with_watch_providers:
+        clean_prov = [str(int(p)) for p in with_watch_providers if str(p).isdigit()]
+        if clean_prov:
+            params["watch_region"] = watch_region
+            params["with_watch_providers"] = "|".join(clean_prov)
+            if watch_monetization:
+                params["with_watch_monetization_types"] = watch_monetization
 
     if genre_id and str(genre_id) != "all":
         params["with_genres"] = str(genre_id)
     elif preferred_genres:
         clean_pref = [str(int(g)) for g in preferred_genres if str(g).isdigit()]
         if clean_pref:
-            # 파이프(|)는 다중 선호 장르 OR 조건
             params["with_genres"] = "|".join(clean_pref)
 
     if excluded_genres:
@@ -190,15 +265,25 @@ def discover_movies(
     if year_to:
         params["primary_release_date.lte"] = f"{int(year_to):04d}-12-31"
 
+    cache_key = _make_cache_key("discover", params)
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
+
     try:
+        db.record_api_metric("tmdb", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         data = response.json()
-        return {
+        payload = {
             "results": data.get("results", []),
             "page": data.get("page", page),
             "total_pages": data.get("total_pages", 0),
         }
+        if payload["results"]:
+            db.set_query_cache(cache_key, "discover", payload, ttl_seconds=43200)
+        return payload
     except requests.exceptions.RequestException as exc:
         status = getattr(getattr(exc, "response", None), "status_code", "network_error")
         logger.error("Discover 영화 조회 오류 (status=%s)", status)
@@ -212,6 +297,7 @@ def _fetch_tmdb_videos(movie_id, language):
     endpoint = f"{BASE_URL}/movie/{movie_id}/videos"
     params = {"api_key": api_key, "language": language}
     try:
+        db.record_api_metric("tmdb", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         return response.json().get("results", [])
@@ -247,7 +333,7 @@ def get_movie_trailer(movie_id):
 
 
 def search_youtube(query, max_results=1, official_only=False):
-    """YouTube Data API v3에서 영상을 검색합니다 (할당량 403 보호 포함)."""
+    """YouTube Data API v3에서 영상을 검색합니다 (할당량 403 보호 및 호출 통계 기록 포함)."""
     global _youtube_quota_cooldown_until
 
     yt_key = get_youtube_api_key()
@@ -266,6 +352,7 @@ def search_youtube(query, max_results=1, official_only=False):
     }
 
     try:
+        db.record_api_metric("youtube", hit=False)
         response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
         if response.status_code in (400, 403):
             logger.warning("YouTube API 키 오류 또는 할당량 제한(status=%s): 30분간 호출을 유예합니다.", response.status_code)

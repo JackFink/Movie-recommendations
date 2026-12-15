@@ -13,8 +13,9 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# 로컬 데이터 및 로그
+# 로컬 데이터, 미디어 캐시 및 로그
 pgdata/
+media_files/
 *.db
 *.sqlite3
 *.log

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TMDB 맞춤 영화 추천 · 취향 설정 & 보고 싶은 영화</title>
+    <title>TMDB 맞춤 영화 추천 · 한국 OTT 인기 순위 & 미디어 캐시</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -64,7 +64,6 @@
             padding: 24px 20px 64px;
         }
 
-        /* 상단 헤더 */
         .top-header {
             display: flex;
             flex-wrap: wrap;
@@ -217,7 +216,7 @@
             object-fit: cover;
         }
 
-        /* 서버 연결 설정 패널 */
+        /* 서버 및 API 캐시 절감률 패널 */
         .server-panel {
             background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -254,16 +253,84 @@
             color: var(--text-primary);
         }
 
-        .server-meta {
-            margin-top: 10px;
-            font-size: 0.82rem;
-            color: var(--text-secondary);
-            display: flex;
-            flex-wrap: wrap;
-            gap: 16px;
+        .cache-metrics-grid {
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border-subtle);
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+            gap: 10px;
         }
 
-        /* 활성 취향 요약 스트립 */
+        .metric-box {
+            background: var(--bg-input);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-sm);
+            padding: 10px 12px;
+        }
+
+        .metric-label {
+            font-size: 0.76rem;
+            color: var(--text-secondary);
+        }
+
+        .metric-value {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin-top: 2px;
+        }
+
+        .metric-value.emerald {
+            color: var(--accent-emerald);
+        }
+
+        /* 지금 인기 OTT 탭 스트립 */
+        .ott-mode-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 16px;
+            align-items: center;
+        }
+
+        .ott-tab {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            min-height: 42px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            border: 1px solid var(--border-subtle);
+            background: var(--bg-surface);
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-size: 0.86rem;
+            cursor: pointer;
+            transition: all 160ms ease;
+        }
+
+        .ott-tab:hover {
+            border-color: var(--border-strong);
+            color: var(--text-primary);
+            background: var(--bg-elevated);
+        }
+
+        .ott-tab.active {
+            border-color: var(--accent-crimson);
+            background: rgba(225, 29, 72, 0.18);
+            color: #ffffff;
+        }
+
+        .ott-logo-icon {
+            width: 22px;
+            height: 22px;
+            border-radius: 5px;
+            object-fit: cover;
+            flex-shrink: 0;
+        }
+
+        /* 활성 취향 요약 배너 */
         .taste-banner {
             background: linear-gradient(90deg, rgba(225, 29, 72, 0.12), rgba(99, 102, 241, 0.08));
             border: 1px solid var(--border-subtle);
@@ -305,7 +372,7 @@
             border: 1px solid var(--border-subtle);
             border-radius: var(--radius-md);
             padding: 16px 18px;
-            margin-bottom: 22px;
+            margin-bottom: 20px;
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
             gap: 14px;
@@ -359,6 +426,9 @@
         }
 
         .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
             padding: 6px 12px;
             min-height: 36px;
             border-radius: 999px;
@@ -406,7 +476,7 @@
             flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
-            gap: 8px;
+            gap: 12px;
             margin-bottom: 16px;
             font-size: 0.9rem;
             color: var(--text-secondary);
@@ -488,7 +558,7 @@
         }
 
         .match-chip {
-            background: rgba(9, 11, 16, 0.88);
+            background: rgba(9, 11, 16, 0.9);
             border: 1px solid rgba(225, 29, 72, 0.55);
             color: #fecdd3;
             font-size: 0.72rem;
@@ -501,7 +571,7 @@
             padding: 16px;
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 9px;
             flex: 1;
         }
 
@@ -528,6 +598,33 @@
             border-radius: 4px;
             font-size: 0.75rem;
             color: var(--text-secondary);
+        }
+
+        .card-ott-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
+
+        .ott-mini-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: rgba(99, 102, 241, 0.14);
+            border: 1px solid rgba(99, 102, 241, 0.35);
+            font-size: 0.73rem;
+            color: #e0e7ff;
+            font-weight: 600;
+        }
+
+        .ott-mini-badge img {
+            width: 15px;
+            height: 15px;
+            border-radius: 3px;
+            object-fit: cover;
         }
 
         .movie-overview {
@@ -671,6 +768,12 @@
             color: #fda4af;
         }
 
+        .btn-card-action.watched.done {
+            background: rgba(16, 185, 129, 0.16);
+            border-color: rgba(16, 185, 129, 0.45);
+            color: #a7f3d0;
+        }
+
         .state-box {
             background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -758,7 +861,6 @@
             border: 0;
         }
 
-        /* 취향 설정 섹션 */
         .pref-section {
             margin-bottom: 18px;
             padding-bottom: 16px;
@@ -790,7 +892,6 @@
             gap: 8px;
         }
 
-        /* 검색 및 다중 선택 리스트 (시청 완료 / 보고 싶은 영화 모달 공용) */
         .modal-tabs {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -903,7 +1004,6 @@
             border: 1px solid rgba(16, 185, 129, 0.35);
         }
 
-        /* 로그인 모달 */
         .google-signin-section {
             display: flex;
             flex-direction: column;
@@ -999,9 +1099,9 @@
                         <line x1="17" y1="17" x2="22" y2="17"></line>
                         <line x1="17" y1="7" x2="22" y2="7"></line>
                     </svg>
-                    TMDB 맞춤 영화 추천 10선
+                    TMDB 맞춤 영화 추천 · OTT 인기 차트
                 </h1>
-                <p>취향 · 다중 장르 맞춤 추천 · 보고 싶은 영화 &amp; 시청 완료 영화 관리 · 공식 예고편 &amp; OST</p>
+                <p>한국 OTT별 실시간 인기 TOP 10 · 취향 맞춤 추천 · 썸네일 &amp; 예고편 &amp; OST 로컬 영구 캐싱</p>
             </div>
 
             <div class="header-actions">
@@ -1037,8 +1137,8 @@
             </div>
         </header>
 
-        <!-- Docker 백엔드 서버 연결 설정 패널 -->
-        <section id="serverPanel" class="server-panel" aria-label="Docker 서버 연결 설정">
+        <!-- Docker 백엔드 서버 및 API 캐시 절감률 현황 패널 -->
+        <section id="serverPanel" class="server-panel" aria-label="Docker 서버 및 API 캐시 현황">
             <div class="server-panel-row">
                 <label for="apiBaseInput">Docker API 서버 주소</label>
                 <input
@@ -1051,95 +1151,108 @@
                 <button type="button" id="resetApiBtn" class="btn">기본값(로컬)</button>
                 <button type="button" id="copyShareUrlBtn" class="btn">공유 링크 복사</button>
             </div>
-            <div id="datacenterMeta" class="server-meta">
-                <span>개발컴 로컬 테스트: <code>http://localhost:5000</code></span>
-                <span>외부 접속(모바일/공유): Docker <code>cloudflared</code> 로그의 <code>https://*.trycloudflare.com</code> 입력</span>
-            </div>
+            <div id="cacheMetricsGrid" class="cache-metrics-grid"></div>
         </section>
 
-        <!-- 현재 적용 중인 내 취향 요약 배너 -->
-        <section id="tasteSummaryBanner" class="taste-banner" aria-label="적용된 추천 취향 요약">
-            <div id="tasteSummaryContent" class="taste-banner-info">
-                <strong>현재 추천 기준:</strong>
-                <span class="taste-pill">취향·인기 균형</span>
-                <span style="color:var(--text-secondary);font-size:0.83rem;">우측 '취향 설정 변경'에서 선호 장르와 취향을 지정하면 맞춤 점수로 추천됩니다.</span>
-            </div>
-            <button type="button" id="bannerOpenPrefBtn" class="btn-mini">취향 설정 변경</button>
-        </section>
+        <!-- 추천 모드 & 한국 주요 OTT 실시간 인기 탭 -->
+        <nav id="ottModeStrip" class="ott-mode-strip" aria-label="추천 모드 및 OTT 인기 차트 선택">
+            <button type="button" class="ott-tab active" data-provider="recommend">내 취향 맞춤 추천</button>
+        </nav>
 
-        <!-- 빠른 조건 필터 바 -->
-        <section class="filter-bar" aria-label="빠른 추천 필터">
-            <div class="field-group">
-                <label for="genreSelect">빠른 단일 장르 필터</label>
-                <select id="genreSelect" class="field-control">
-                    <option value="all">내 취향 설정 기준 (전체)</option>
-                </select>
-            </div>
+        <!-- 맞춤 추천 모드일 때 표시되는 취향 요약 배너 & 빠른 필터 -->
+        <div id="recommendControlsWrap">
+            <section id="tasteSummaryBanner" class="taste-banner" aria-label="적용된 추천 취향 요약">
+                <div id="tasteSummaryContent" class="taste-banner-info">
+                    <strong>추천 취향 기준:</strong>
+                    <span class="taste-pill">취향·인기 균형</span>
+                </div>
+                <button type="button" id="bannerOpenPrefBtn" class="btn-mini">취향 설정 변경</button>
+            </section>
 
-            <div class="field-group">
-                <label for="yearFromInput">개봉 시작 연도</label>
-                <input type="number" id="yearFromInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2020)">
-            </div>
-
-            <div class="field-group">
-                <label for="yearToInput">개봉 종료 연도</label>
-                <input type="number" id="yearToInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2026)">
-            </div>
-
-            <div class="field-group">
-                <label>&nbsp;</label>
-                <button type="button" id="applyFilterBtn" class="btn btn-primary">추천 목록 갱신</button>
-            </div>
-
-            <div class="year-presets">
-                <div class="preset-chips" role="group" aria-label="연도 빠른 선택">
-                    <span class="preset-label">기간 빠른 선택:</span>
-                    <button type="button" class="chip active" data-from="" data-to="">전체 기간</button>
-                    <button type="button" class="chip" data-from="2025" data-to="2026">2025 ~ 2026 최신</button>
-                    <button type="button" class="chip" data-from="2020" data-to="2024">2020 ~ 2024</button>
-                    <button type="button" class="chip" data-from="2010" data-to="2019">2010년대</button>
-                    <button type="button" class="chip" data-from="2000" data-to="2009">2000년대</button>
-                    <button type="button" class="chip" data-from="1980" data-to="1999">1980 ~ 1990년대</button>
+            <section class="filter-bar" aria-label="빠른 추천 필터">
+                <div class="field-group">
+                    <label for="genreSelect">빠른 단일 장르 필터</label>
+                    <select id="genreSelect" class="field-control">
+                        <option value="all">내 취향 설정 기준 (전체)</option>
+                    </select>
                 </div>
 
-                <label class="ost-toggle" title="활성화 시 목록 조회와 함께 공식 OST를 자동 검색·캐싱합니다.">
-                    <input type="checkbox" id="includeOstToggle">
-                    <span>목록 조회 시 공식 OST 자동 포함 (DB 캐시 우선)</span>
-                </label>
-            </div>
-        </section>
+                <div class="field-group">
+                    <label for="yearFromInput">개봉 시작 연도</label>
+                    <input type="number" id="yearFromInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2020)">
+                </div>
+
+                <div class="field-group">
+                    <label for="yearToInput">개봉 종료 연도</label>
+                    <input type="number" id="yearToInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2026)">
+                </div>
+
+                <div class="field-group">
+                    <label>&nbsp;</label>
+                    <button type="button" id="applyFilterBtn" class="btn btn-primary">추천 목록 갱신</button>
+                </div>
+
+                <div class="year-presets">
+                    <div class="preset-chips" role="group" aria-label="연도 빠른 선택">
+                        <span class="preset-label">기간 빠른 선택:</span>
+                        <button type="button" class="chip active" data-from="" data-to="">전체 기간</button>
+                        <button type="button" class="chip" data-from="2025" data-to="2026">2025 ~ 2026 최신</button>
+                        <button type="button" class="chip" data-from="2020" data-to="2024">2020 ~ 2024</button>
+                        <button type="button" class="chip" data-from="2010" data-to="2019">2010년대</button>
+                        <button type="button" class="chip" data-from="2000" data-to="2009">2000년대</button>
+                        <button type="button" class="chip" data-from="1980" data-to="1999">1980 ~ 1990년대</button>
+                    </div>
+
+                    <label class="ost-toggle" title="활성화 시 목록 조회와 함께 공식 OST를 자동 검색·영구 캐싱합니다.">
+                        <input type="checkbox" id="includeOstToggle">
+                        <span>공식 OST 자동 포함 (DB 영구 캐시 우선)</span>
+                    </label>
+                </div>
+            </section>
+        </div>
 
         <div class="results-toolbar">
-            <span id="resultsSummary">추천 영화 목록을 불러오는 중입니다...</span>
-            <span id="quotaHint">취향 설정 · 시청 완료 · 보고 싶은 영화는 PostgreSQL 17에 저장됩니다</span>
+            <span id="resultsSummary">영화 목록을 불러오는 중입니다...</span>
+            <div style="display:flex; flex-wrap:wrap; gap:14px; align-items:center;">
+                <label id="ottExcludeWatchedWrap" class="ost-toggle" style="display:none;">
+                    <input type="checkbox" id="ottExcludeWatchedCheck" checked>
+                    <span>내가 시청 완료한 영화 제외하고 보기</span>
+                </label>
+                <span id="quotaHint">썸네일 · 예고편 · OST 로컬 볼륨 캐시 적용됨</span>
+            </div>
         </div>
 
         <main id="movieContainer" aria-live="polite"></main>
     </div>
 
-    <!-- 1. 취향 · 장르 설정 모달 -->
+    <!-- 1. 취향 · 장르 · 구독 OTT 설정 모달 -->
     <div id="prefModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prefModalTitle">
         <div class="modal-card">
             <div class="modal-header">
-                <h2 id="prefModalTitle">추천 취향 · 선호 장르 설정</h2>
+                <h2 id="prefModalTitle">추천 취향 · 선호 장르 · 구독 OTT 설정</h2>
                 <button type="button" id="closePrefModalBtn" class="btn">닫기</button>
             </div>
             <div class="modal-body">
                 <div class="pref-section">
-                    <div class="pref-title">1. 선호 장르 선택 (다중 선택 가능)</div>
+                    <div class="pref-title">1. 내가 구독 중인 OTT (다중 선택, 미선택 시 전체 영화 추천)</div>
+                    <div class="pref-desc">선택한 OTT에서 현재 한국 기준 스트리밍 중인 작품만 골라 맞춤 추천합니다.</div>
+                    <div id="prefOttChips" class="chip-group"></div>
+                </div>
+
+                <div class="pref-section">
+                    <div class="pref-title">2. 선호 장르 선택 (다중 선택 가능)</div>
                     <div class="pref-desc">선택한 장르가 포함된 영화에 높은 추천 가중치가 부여됩니다.</div>
                     <div id="prefGenreChips" class="chip-group"></div>
                 </div>
 
                 <div class="pref-section">
-                    <div class="pref-title">2. 추천에서 제외할 비선호 장르</div>
+                    <div class="pref-title">3. 추천에서 제외할 비선호 장르</div>
                     <div class="pref-desc">선택한 장르가 포함된 영화는 추천 결과에서 완전히 제외됩니다.</div>
                     <div id="exclGenreChips" class="chip-group"></div>
                 </div>
 
                 <div class="pref-section">
-                    <div class="pref-title">3. 추천 성향 (취향 스타일)</div>
-                    <div class="pref-desc">영화를 선정하고 순위를 매기는 핵심 기준을 선택하세요.</div>
+                    <div class="pref-title">4. 추천 성향 (취향 스타일)</div>
                     <div id="tasteModeChips" class="chip-group">
                         <button type="button" class="chip active" data-mode="balanced">취향 · 인기 균형</button>
                         <button type="button" class="chip" data-mode="acclaimed">고평점 · 작품성 명작</button>
@@ -1150,8 +1263,7 @@
                 </div>
 
                 <div class="pref-section">
-                    <div class="pref-title">4. 선호 제작 국가 · 언어권 (다중 선택, 미선택 시 전체)</div>
-                    <div class="pref-desc">주로 즐겨 보는 영화 권역을 선택하세요.</div>
+                    <div class="pref-title">5. 선호 제작 국가 · 언어권 (다중 선택, 미선택 시 전체)</div>
                     <div id="prefLangChips" class="chip-group">
                         <button type="button" class="chip" data-lang="ko">한국 영화</button>
                         <button type="button" class="chip" data-lang="en">할리우드 · 영미권</button>
@@ -1163,7 +1275,7 @@
                 </div>
 
                 <div class="pref-section">
-                    <div class="pref-title">5. 최소 평점 기준 및 목록 노출 설정</div>
+                    <div class="pref-title">6. 최소 평점 기준 및 목록 노출 설정</div>
                     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-top:8px;">
                         <div class="field-group">
                             <label for="prefMinRatingSelect">최소 TMDB 평점</label>
@@ -1215,7 +1327,6 @@
                     <button type="button" id="watchedTabListBtn" class="modal-tab" role="tab" aria-selected="false">내 시청 완료 목록</button>
                 </div>
 
-                <!-- 시청 완료 검색·선택 추가 패널 -->
                 <div id="watchedSearchPane">
                     <form id="watchedSearchForm" class="search-bar-row">
                         <input type="text" id="watchedSearchInput" class="field-control" placeholder="이미 본 영화 제목을 검색하세요 (예: 인터스텔라, 기생충, 어벤져스)">
@@ -1230,7 +1341,6 @@
                     </div>
                 </div>
 
-                <!-- 내 시청 완료 목록 패널 -->
                 <div id="watchedListPane" style="display:none;">
                     <div id="watchedModalBody" class="movie-list-rows"></div>
                 </div>
@@ -1238,7 +1348,7 @@
         </div>
     </div>
 
-    <!-- 3. 보고 싶은 영화 목록 (Watchlist) 모달 -->
+    <!-- 3. 보고 싶은 영화 목록 모달 -->
     <div id="wishlistModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wishlistModalTitle">
         <div class="modal-card">
             <div class="modal-header">
@@ -1401,11 +1511,15 @@
                 googleClientId: null,
                 googleInitializedFor: null,
                 authMode: 'login',
+                activeView: 'recommend', // 'recommend' | OTT provider_id string
+                ottProviders: [],
+                ottMapById: {},
                 genres: [],
                 genreMap: {},
                 prefs: {
                     preferred_genres: [],
                     excluded_genres: [],
+                    preferred_providers: [],
                     taste_mode: 'balanced',
                     min_rating: 0,
                     preferred_languages: [],
@@ -1430,7 +1544,12 @@
                 saveApiBtn: document.getElementById('saveApiBtn'),
                 resetApiBtn: document.getElementById('resetApiBtn'),
                 copyShareUrlBtn: document.getElementById('copyShareUrlBtn'),
-                datacenterMeta: document.getElementById('datacenterMeta'),
+                cacheMetricsGrid: document.getElementById('cacheMetricsGrid'),
+
+                ottModeStrip: document.getElementById('ottModeStrip'),
+                recommendControlsWrap: document.getElementById('recommendControlsWrap'),
+                ottExcludeWatchedWrap: document.getElementById('ottExcludeWatchedWrap'),
+                ottExcludeWatchedCheck: document.getElementById('ottExcludeWatchedCheck'),
 
                 openPrefModalBtn: document.getElementById('openPrefModalBtn'),
                 bannerOpenPrefBtn: document.getElementById('bannerOpenPrefBtn'),
@@ -1453,6 +1572,7 @@
                 // 취향 모달
                 prefModal: document.getElementById('prefModal'),
                 closePrefModalBtn: document.getElementById('closePrefModalBtn'),
+                prefOttChips: document.getElementById('prefOttChips'),
                 prefGenreChips: document.getElementById('prefGenreChips'),
                 exclGenreChips: document.getElementById('exclGenreChips'),
                 tasteModeChips: document.getElementById('tasteModeChips'),
@@ -1531,6 +1651,15 @@
                     .replace(/>/g, '&gt;')
                     .replace(/"/g, '&quot;')
                     .replace(/'/g, '&#39;');
+            }
+
+            function mediaImgAttrs(cacheRelPath, fallbackExternalUrl) {
+                const primary = cacheRelPath ? `${state.apiBase}${cacheRelPath}` : (fallbackExternalUrl || '');
+                const fb = fallbackExternalUrl || '';
+                if (!fb || primary === fb) {
+                    return `src="${escapeHtml(primary)}"`;
+                }
+                return `src="${escapeHtml(primary)}" data-fb="${escapeHtml(fb)}" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb){this.src=this.dataset.fb;}"`;
             }
 
             async function apiFetch(path, options = {}) {
@@ -1614,7 +1743,7 @@
                 els.emailAuthForm.reset();
                 setAuthAlert('');
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             }
 
             async function handleLogout() {
@@ -1626,7 +1755,7 @@
                 }
                 renderAuthHeader();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             }
 
             async function handleGoogleCredentialResponse(response) {
@@ -1715,17 +1844,67 @@
             }
 
             // -------------------------
-            // 취향 · 장르 설정 관리
+            // 한국 OTT 탭 로드 및 전환
+            // -------------------------
+
+            async function loadOttProviders() {
+                try {
+                    const list = await apiFetch('/api/ott/providers');
+                    state.ottProviders = list || [];
+                    state.ottMapById = {};
+                    state.ottProviders.forEach((p) => { state.ottMapById[p.id] = p; });
+                    renderOttStrip();
+                    renderTasteSummaryBanner();
+                } catch (err) {
+                    state.ottProviders = [];
+                }
+            }
+
+            function renderOttStrip() {
+                const baseBtn = `<button type="button" class="ott-tab ${state.activeView === 'recommend' ? 'active' : ''}" data-provider="recommend">내 취향 맞춤 추천</button>`;
+                const ottBtns = state.ottProviders.map((p) => {
+                    const isActive = String(state.activeView) === String(p.id);
+                    const fbLogo = p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '';
+                    const logoHtml = (p.logo_cache_url || fbLogo)
+                        ? `<img class="ott-logo-icon" ${mediaImgAttrs(p.logo_cache_url, fbLogo)} alt="">`
+                        : '';
+                    return `
+                        <button type="button" class="ott-tab ${isActive ? 'active' : ''}" data-provider="${p.id}">
+                            ${logoHtml}
+                            <span>${escapeHtml(p.name)} 인기</span>
+                        </button>
+                    `;
+                }).join('');
+                els.ottModeStrip.innerHTML = baseBtn + ottBtns;
+            }
+
+            async function switchMainView(viewKey) {
+                state.activeView = viewKey;
+                renderOttStrip();
+                const isRec = viewKey === 'recommend';
+                els.recommendControlsWrap.style.display = isRec ? 'block' : 'none';
+                els.ottExcludeWatchedWrap.style.display = isRec ? 'none' : 'inline-flex';
+                await refreshCurrentMainView();
+            }
+
+            async function refreshCurrentMainView() {
+                if (state.activeView === 'recommend') {
+                    await loadRecommendations();
+                } else {
+                    await loadOttPopular(state.activeView);
+                }
+            }
+
+            // -------------------------
+            // 취향 · 장르 · 구독 OTT 설정 관리
             // -------------------------
 
             async function loadPreferences() {
                 try {
                     const p = await apiFetch('/api/preferences');
                     state.prefs = Object.assign(state.prefs, p);
-                    if (state.prefs.year_from) els.yearFromInput.value = state.prefs.year_from;
-                    else els.yearFromInput.value = '';
-                    if (state.prefs.year_to) els.yearToInput.value = state.prefs.year_to;
-                    else els.yearToInput.value = '';
+                    els.yearFromInput.value = state.prefs.year_from || '';
+                    els.yearToInput.value = state.prefs.year_to || '';
                     renderTasteSummaryBanner();
                 } catch (err) {
                     // 오프라인 시 기본값 유지
@@ -1736,13 +1915,17 @@
                 const p = state.prefs;
                 const prefNames = (p.preferred_genres || []).map((id) => state.genreMap[id]).filter(Boolean);
                 const exclNames = (p.excluded_genres || []).map((id) => state.genreMap[id]).filter(Boolean);
+                const ottNames = (p.preferred_providers || []).map((id) => state.ottMapById[id]?.name).filter(Boolean);
                 const langNames = (p.preferred_languages || []).map((c) => LANG_LABELS[c] || c);
                 const modeLabel = TASTE_MODE_LABELS[p.taste_mode] || TASTE_MODE_LABELS.balanced;
 
-                const activeCount = prefNames.length + exclNames.length + langNames.length + (p.min_rating > 0 ? 1 : 0);
+                const activeCount = prefNames.length + exclNames.length + ottNames.length + langNames.length + (p.min_rating > 0 ? 1 : 0);
                 els.prefCountBadge.textContent = activeCount > 0 ? `${activeCount}개 적용` : '기본';
 
                 const pills = [`<span class="taste-pill">${escapeHtml(modeLabel)}</span>`];
+                if (ottNames.length > 0) {
+                    pills.push(`<span class="taste-pill">구독 OTT: ${escapeHtml(ottNames.join(' · '))}</span>`);
+                }
                 if (prefNames.length > 0) {
                     pills.push(`<span class="taste-pill">선호: ${escapeHtml(prefNames.join(' · '))}</span>`);
                 }
@@ -1765,6 +1948,16 @@
 
             function renderPrefModalControls() {
                 const d = state.draftPrefs;
+
+                els.prefOttChips.innerHTML = state.ottProviders.map((p) => {
+                    const active = d.preferred_providers.includes(p.id);
+                    const fbLogo = p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '';
+                    const logoHtml = (p.logo_cache_url || fbLogo)
+                        ? `<img style="width:16px;height:16px;border-radius:3px;" ${mediaImgAttrs(p.logo_cache_url, fbLogo)} alt="">`
+                        : '';
+                    return `<button type="button" class="chip ${active ? 'active' : ''}" data-pid="${p.id}">${logoHtml}<span>${escapeHtml(p.name)}</span></button>`;
+                }).join('');
+
                 els.prefGenreChips.innerHTML = state.genres.map((g) => {
                     const active = d.preferred_genres.includes(g.id);
                     return `<button type="button" class="chip ${active ? 'active' : ''}" data-gid="${g.id}">${escapeHtml(g.name)}</button>`;
@@ -1801,6 +1994,7 @@
                 state.draftPrefs = {
                     preferred_genres: [...(state.prefs.preferred_genres || [])],
                     excluded_genres: [...(state.prefs.excluded_genres || [])],
+                    preferred_providers: [...(state.prefs.preferred_providers || [])],
                     taste_mode: state.prefs.taste_mode || 'balanced',
                     min_rating: Number(state.prefs.min_rating || 0),
                     preferred_languages: [...(state.prefs.preferred_languages || [])],
@@ -1832,7 +2026,7 @@
                     els.yearToInput.value = state.prefs.year_to || '';
                     renderTasteSummaryBanner();
                     els.prefModal.classList.remove('open');
-                    await loadRecommendations();
+                    await switchMainView('recommend');
                 } catch (err) {
                     alert('취향 설정 저장 중 서버 통신 오류가 발생했습니다.');
                 } finally {
@@ -1841,7 +2035,7 @@
             }
 
             // -------------------------
-            // 헬스체크 & 추천 조회
+            // 헬스체크 · API 절감률 · 추천 & OTT 목록 렌더링
             // -------------------------
 
             async function checkHealth() {
@@ -1850,15 +2044,38 @@
                     els.serverToggleBtn.classList.remove('offline');
                     els.serverToggleBtn.classList.add('online');
                     const dc = data.datacenter || {};
-                    els.serverStatusText.textContent = `Docker 서버 연결됨 · DB 영화 ${dc.movies_count || 0}편`;
-                    els.datacenterMeta.innerHTML = [
-                        `<span>DB 엔진: <strong>${escapeHtml((dc.engine || 'postgresql').toUpperCase())} 17</strong></span>`,
-                        `<span>적재 영화: <strong>${dc.movies_count || 0}편</strong></span>`,
-                        `<span>가입 회원: <strong>${dc.users_count || 0}명</strong></span>`,
-                        `<span>예고편 캐시: <strong>${dc.cached_trailers || 0}건</strong></span>`,
-                        `<span>OST 캐시: <strong>${dc.cached_osts || 0}건</strong></span>`,
-                        `<span>Google OAuth: <strong>${data.google_auth_configured ? '활성' : '미설정'}</strong></span>`
-                    ].join('');
+                    const usage = dc.api_usage || {};
+                    const bySvc = usage.by_service || {};
+                    const ms = dc.media_storage || {};
+                    const savingsPct = usage.savings_rate_pct || 0;
+
+                    els.serverStatusText.textContent = `Docker 연결됨 · API 캐시 절감 ${savingsPct}%`;
+                    els.cacheMetricsGrid.innerHTML = `
+                        <div class="metric-box">
+                            <div class="metric-label">전체 API · 이미지 캐시 절감률</div>
+                            <div class="metric-value emerald">${savingsPct}% (히트 ${usage.total_cache_hits || 0}회)</div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-label">PostgreSQL 17 적재 데이터</div>
+                            <div class="metric-value">영화 ${dc.movies_count || 0}편 · OTT ${dc.ott_movie_links || 0}건</div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-label">로컬 볼륨 저장 썸네일</div>
+                            <div class="metric-value">${ms.files_count || 0}장 (${ms.total_mb || 0} MB)</div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-label">TMDB 캐시 히트 / 실호출</div>
+                            <div class="metric-value">${bySvc.tmdb?.cache_hits || 0}회 / ${bySvc.tmdb?.api_calls || 0}회</div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-label">YouTube 캐시 히트 / 실호출</div>
+                            <div class="metric-value">${bySvc.youtube?.cache_hits || 0}회 / ${bySvc.youtube?.api_calls || 0}회</div>
+                        </div>
+                        <div class="metric-box">
+                            <div class="metric-label">예고편 · OST 영구 캐시</div>
+                            <div class="metric-value">예고편 ${dc.cached_trailers || 0} · OST ${dc.cached_osts || 0}</div>
+                        </div>
+                    `;
                     return true;
                 } catch (err) {
                     els.serverToggleBtn.classList.remove('online');
@@ -1892,7 +2109,8 @@
 
             function buildPosterHtml(movie) {
                 if (movie.poster_path) {
-                    return `<img src="https://image.tmdb.org/t/p/w500${escapeHtml(movie.poster_path)}" alt="${escapeHtml(movie.title)} 포스터" loading="lazy">`;
+                    const fb = `https://image.tmdb.org/t/p/w500${movie.poster_path}`;
+                    return `<img ${mediaImgAttrs(movie.poster_cache_url, fb)} alt="${escapeHtml(movie.title)} 포스터" loading="lazy">`;
                 }
                 return `<div style="height:100%;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:0.85rem;">포스터 없음</div>`;
             }
@@ -1901,8 +2119,8 @@
                 if (!movies || movies.length === 0) {
                     els.movieContainer.innerHTML = `
                         <div class="state-box">
-                            <h3>현재 조건에 일치하는 미시청 영화가 없습니다</h3>
-                            <p>'취향 · 장르 설정'에서 최소 평점이나 제외 장르 조건을 완화하거나, 연도 범위를 넓혀 보세요.</p>
+                            <h3>조건에 일치하는 미시청 영화가 없습니다</h3>
+                            <p>'취향 · 장르 설정' 조건을 완화하거나 다른 OTT 탭을 선택해 보세요.</p>
                         </div>
                     `;
                     return;
@@ -1919,12 +2137,20 @@
                         .map((r) => `<span class="match-chip">${escapeHtml(r)}</span>`)
                         .join('');
 
+                    const ottBadgesHtml = (movie.ott_providers || []).slice(0, 4).map((o) => {
+                        const fbLogo = o.logo_path ? `https://image.tmdb.org/t/p/w92${o.logo_path}` : '';
+                        const imgTag = (o.logo_cache_url || fbLogo)
+                            ? `<img ${mediaImgAttrs(o.logo_cache_url, fbLogo)} alt="">`
+                            : '';
+                        return `<span class="ott-mini-badge">${imgTag}${escapeHtml(o.name)}</span>`;
+                    }).join('');
+
                     const trailerHtml = movie.youtube_id
                         ? `
                             <button type="button" class="media-item js-play-video"
                                 data-vid="${escapeHtml(movie.youtube_id)}"
                                 data-title="${escapeHtml(movie.youtube_title || (movie.title + ' 공식 예고편'))}">
-                                <img class="media-thumb" src="${escapeHtml(movie.youtube_thumbnail)}" alt="" loading="lazy">
+                                <img class="media-thumb" ${mediaImgAttrs(movie.youtube_thumb_cache_url, movie.youtube_thumbnail)} alt="" loading="lazy">
                                 <span class="media-info">
                                     <span class="media-kind">공식 예고편 / 티저</span>
                                     <span class="media-title">${escapeHtml(movie.youtube_title)}</span>
@@ -1938,7 +2164,7 @@
                             <button type="button" class="media-item js-play-video"
                                 data-vid="${escapeHtml(movie.ost_youtube_id)}"
                                 data-title="${escapeHtml(movie.ost_youtube_title || (movie.title + ' 공식 OST'))}">
-                                <img class="media-thumb" src="${escapeHtml(movie.ost_youtube_thumbnail)}" alt="" loading="lazy">
+                                <img class="media-thumb" ${mediaImgAttrs(movie.ost_thumb_cache_url, movie.ost_youtube_thumbnail)} alt="" loading="lazy">
                                 <span class="media-info">
                                     <span class="media-kind ost">공식 OST</span>
                                     <span class="media-title">${escapeHtml(movie.ost_youtube_title)}</span>
@@ -1956,6 +2182,7 @@
 
                     const wishSaved = Boolean(movie.is_wishlisted);
                     const wishBtnLabel = wishSaved ? '담김 (보고싶은)' : '보고 싶은 영화';
+                    const isWatched = Boolean(movie.is_watched);
 
                     return `
                         <article class="movie-card" data-movie-id="${movie.id}">
@@ -1971,6 +2198,7 @@
                                     <span>${escapeHtml(relDate)}</span>
                                     ${genresHtml}
                                 </div>
+                                ${ottBadgesHtml ? `<div class="card-ott-row">${ottBadgesHtml}</div>` : ''}
                                 <p class="movie-overview">${escapeHtml(movie.overview || '줄거리 정보가 제공되지 않은 작품입니다.')}</p>
                                 <div class="media-section">
                                     ${trailerHtml}
@@ -1989,14 +2217,15 @@
                                         </svg>
                                         ${wishBtnLabel}
                                     </button>
-                                    <button type="button" class="btn-card-action watched js-mark-watched"
+                                    <button type="button" class="btn-card-action watched ${isWatched ? 'done' : ''} js-mark-watched"
                                         data-id="${movie.id}"
+                                        data-watched="${isWatched ? '1' : '0'}"
                                         data-title="${escapeHtml(movie.title)}"
                                         data-poster="${escapeHtml(movie.poster_path || '')}">
                                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <polyline points="20 6 9 17 4 12"></polyline>
                                         </svg>
-                                        시청 완료
+                                        ${isWatched ? '시청 완료됨' : '시청 완료'}
                                     </button>
                                 </div>
                             </div>
@@ -2008,7 +2237,7 @@
             }
 
             async function loadRecommendations() {
-                els.resultsSummary.textContent = 'Docker 서버에서 맞춤 추천 목록을 계산하는 중...';
+                els.resultsSummary.textContent = 'Docker 로컬 캐시 및 맞춤 추천 목록을 조회하는 중...';
                 const params = new URLSearchParams({
                     genre_id: els.genreSelect.value || 'all',
                     include_ost: els.includeOstToggle.checked ? 'true' : 'false',
@@ -2048,22 +2277,51 @@
                 }
             }
 
-            async function markMovieWatched(movieId, title, posterPath) {
+            async function loadOttPopular(providerId) {
+                const ottName = state.ottMapById[providerId]?.name || 'OTT';
+                els.resultsSummary.textContent = `${ottName} 한국 실시간 인기 목록을 로컬 캐시에서 불러오는 중...`;
+                const params = new URLSearchParams({
+                    provider_id: String(providerId),
+                    exclude_watched: els.ottExcludeWatchedCheck.checked ? 'true' : 'false',
+                    include_ost: els.includeOstToggle.checked ? 'true' : 'false',
+                    limit: '10',
+                });
                 try {
-                    await apiFetch('/api/watched', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            client_id: state.clientId,
-                            movie_id: Number(movieId),
-                            title: title,
-                            poster_path: posterPath || null,
-                        }),
-                    });
-                    await loadPreferences();
-                    await loadRecommendations();
+                    const data = await apiFetch(`/api/ott/popular?${params.toString()}`);
+                    state.movies = data.movies || [];
+                    els.watchedCountBadge.textContent = data.watched_count || 0;
+                    els.wishlistCountBadge.textContent = data.wishlist_count || 0;
+                    const modeNote = els.ottExcludeWatchedCheck.checked ? '미시청 인기작' : '전체 인기 순위';
+                    els.resultsSummary.textContent = `${data.provider_name} 지금 인기 있는 영화 ${state.movies.length}편 (${modeNote} · DB 캐시 서빙)`;
+                    renderMovies(state.movies);
+                    checkHealth();
                 } catch (err) {
-                    alert('시청 완료 추가 중 오류가 발생했습니다.');
+                    els.resultsSummary.textContent = `${ottName} 인기 목록 조회 실패`;
+                }
+            }
+
+            async function markMovieWatched(btn) {
+                const movieId = Number(btn.dataset.id);
+                const alreadyWatched = btn.dataset.watched === '1';
+                try {
+                    if (alreadyWatched) {
+                        await apiFetch(`/api/watched/${movieId}`, { method: 'DELETE' });
+                    } else {
+                        await apiFetch('/api/watched', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                client_id: state.clientId,
+                                movie_id: movieId,
+                                title: btn.dataset.title,
+                                poster_path: btn.dataset.poster || null,
+                            }),
+                        });
+                    }
+                    await loadPreferences();
+                    await refreshCurrentMainView();
+                } catch (err) {
+                    alert('시청 완료 처리 중 오류가 발생했습니다.');
                 }
             }
 
@@ -2087,7 +2345,7 @@
                         });
                     }
                     await loadPreferences();
-                    await loadRecommendations();
+                    await refreshCurrentMainView();
                 } catch (err) {
                     alert('보고 싶은 영화 처리 중 오류가 발생했습니다.');
                 }
@@ -2103,13 +2361,14 @@
                             <button type="button" class="media-item js-play-video"
                                 data-vid="${escapeHtml(data.ost.id)}"
                                 data-title="${escapeHtml(data.ost.title)}">
-                                <img class="media-thumb" src="${escapeHtml(data.ost.thumbnail)}" alt="" loading="lazy">
+                                <img class="media-thumb" ${mediaImgAttrs(data.ost.thumb_cache_url, data.ost.thumbnail)} alt="" loading="lazy">
                                 <span class="media-info">
                                     <span class="media-kind ost">공식 OST</span>
                                     <span class="media-title">${escapeHtml(data.ost.title)}</span>
                                 </span>
                             </button>
                         `;
+                        checkHealth();
                     } else if (data.reason === 'missing_youtube_key' || data.reason === 'youtube_quota_exceeded') {
                         const q = encodeURIComponent(title + ' Official OST');
                         slotEl.innerHTML = `<span>YouTube 직접 확인</span><a class="btn-mini" style="text-decoration:none;" href="https://www.youtube.com/results?search_query=${q}" target="_blank" rel="noopener noreferrer">YouTube 검색</a>`;
@@ -2150,7 +2409,8 @@
                 }
                 els.watchedSearchResults.innerHTML = items.map((m) => {
                     const checked = state.watchedSelectedMap.has(m.id);
-                    const poster = m.poster_path ? `<img class="row-poster" src="https://image.tmdb.org/t/p/w200${escapeHtml(m.poster_path)}" alt="">` : `<div class="row-poster"></div>`;
+                    const fb = m.poster_path ? `https://image.tmdb.org/t/p/w200${m.poster_path}` : '';
+                    const poster = m.poster_path ? `<img class="row-poster" ${mediaImgAttrs(m.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
                     const sub = [m.release_date ? m.release_date.slice(0, 4) : '', (m.genre_names || []).slice(0, 3).join(', '), m.vote_average ? `★ ${Number(m.vote_average).toFixed(1)}` : ''].filter(Boolean).join(' · ');
                     return `
                         <div class="movie-row-item">
@@ -2178,6 +2438,7 @@
                     const data = await apiFetch(`/api/movies/search?q=${encodeURIComponent(q)}`);
                     state.watchedSearchCache = data.results || [];
                     renderWatchedSearchResults();
+                    checkHealth();
                 } catch (err) {
                     els.watchedSearchResults.innerHTML = '<p style="color:#fda4af;">영화 검색에 실패했습니다.</p>';
                 }
@@ -2190,11 +2451,12 @@
                     const items = data.items || [];
                     els.watchedCountBadge.textContent = items.length;
                     if (items.length === 0) {
-                        els.watchedModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">아직 시청 완료로 등록한 영화가 없습니다. 상단 탭에서 이미 본 영화를 검색해 선택 추가해 보세요.</p>';
+                        els.watchedModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">아직 시청 완료로 등록한 영화가 없습니다.</p>';
                         return;
                     }
                     els.watchedModalBody.innerHTML = items.map((item) => {
-                        const poster = item.poster_path ? `<img class="row-poster" src="https://image.tmdb.org/t/p/w200${escapeHtml(item.poster_path)}" alt="">` : `<div class="row-poster"></div>`;
+                        const fb = item.poster_path ? `https://image.tmdb.org/t/p/w200${item.poster_path}` : '';
+                        const poster = item.poster_path ? `<img class="row-poster" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
                         return `
                             <div class="movie-row-item">
                                 ${poster}
@@ -2241,11 +2503,12 @@
                     const items = data.items || [];
                     els.wishlistCountBadge.textContent = items.length;
                     if (items.length === 0) {
-                        els.wishlistModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화 목록이 비어 있습니다. 추천 카드의 [보고 싶은 영화] 버튼을 누르거나 검색 탭에서 영화를 담아 보세요.</p>';
+                        els.wishlistModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화 목록이 비어 있습니다.</p>';
                         return;
                     }
                     els.wishlistModalBody.innerHTML = items.map((item) => {
-                        const poster = item.poster_path ? `<img class="row-poster" src="https://image.tmdb.org/t/p/w200${escapeHtml(item.poster_path)}" alt="">` : `<div class="row-poster"></div>`;
+                        const fb = item.poster_path ? `https://image.tmdb.org/t/p/w200${item.poster_path}` : '';
+                        const poster = item.poster_path ? `<img class="row-poster" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
                         const rating = item.vote_average ? `★ ${Number(item.vote_average).toFixed(1)}` : '';
                         const sub = [item.release_date || '', rating].filter(Boolean).join(' · ');
                         const trailerBtn = item.youtube_id
@@ -2286,7 +2549,8 @@
                 els.wishSearchResults.innerHTML = items.map((m) => {
                     const checked = state.wishSelectedMap.has(m.id);
                     const disabled = m.is_wishlisted || m.is_watched;
-                    const poster = m.poster_path ? `<img class="row-poster" src="https://image.tmdb.org/t/p/w200${escapeHtml(m.poster_path)}" alt="">` : `<div class="row-poster"></div>`;
+                    const fb = m.poster_path ? `https://image.tmdb.org/t/p/w200${m.poster_path}` : '';
+                    const poster = m.poster_path ? `<img class="row-poster" ${mediaImgAttrs(m.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
                     const sub = [m.release_date ? m.release_date.slice(0, 4) : '', (m.genre_names || []).slice(0, 3).join(', '), m.vote_average ? `★ ${Number(m.vote_average).toFixed(1)}` : ''].filter(Boolean).join(' · ');
                     let actionHtml = `<button type="button" class="btn-mini js-wish-quick-add" data-id="${m.id}">담기</button>`;
                     if (m.is_watched) actionHtml = `<span class="tag-status">이미 시청 완료</span>`;
@@ -2314,6 +2578,7 @@
                     const data = await apiFetch(`/api/movies/search?q=${encodeURIComponent(q)}`);
                     state.wishSearchCache = data.results || [];
                     renderWishSearchResults();
+                    checkHealth();
                 } catch (err) {
                     els.wishSearchResults.innerHTML = '<p style="color:#fda4af;">영화 검색에 실패했습니다.</p>';
                 }
@@ -2352,8 +2617,9 @@
                 localStorage.setItem(STORAGE_API_KEY, val);
                 await restoreSession();
                 await loadGenres();
+                await loadOttProviders();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.resetApiBtn.addEventListener('click', async () => {
@@ -2365,8 +2631,9 @@
                 localStorage.removeItem(STORAGE_API_KEY);
                 await restoreSession();
                 await loadGenres();
+                await loadOttProviders();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.copyShareUrlBtn.addEventListener('click', async () => {
@@ -2380,10 +2647,36 @@
                 }
             });
 
+            // OTT 탭 전환
+            els.ottModeStrip.addEventListener('click', (e) => {
+                const tab = e.target.closest('.ott-tab');
+                if (!tab) return;
+                switchMainView(tab.dataset.provider);
+            });
+
+            els.ottExcludeWatchedCheck.addEventListener('change', () => {
+                if (state.activeView !== 'recommend') {
+                    loadOttPopular(state.activeView);
+                }
+            });
+
             // 취향 모달 이벤트
             els.openPrefModalBtn.addEventListener('click', openPrefModal);
             els.bannerOpenPrefBtn.addEventListener('click', openPrefModal);
             els.closePrefModalBtn.addEventListener('click', () => els.prefModal.classList.remove('open'));
+
+            els.prefOttChips.addEventListener('click', (e) => {
+                const btn = e.target.closest('.chip');
+                if (!btn) return;
+                const pid = Number(btn.dataset.pid);
+                const arr = state.draftPrefs.preferred_providers;
+                if (arr.includes(pid)) {
+                    state.draftPrefs.preferred_providers = arr.filter((x) => x !== pid);
+                } else {
+                    state.draftPrefs.preferred_providers.push(pid);
+                }
+                renderPrefModalControls();
+            });
 
             els.prefGenreChips.addEventListener('click', (e) => {
                 const btn = e.target.closest('.chip');
@@ -2437,6 +2730,7 @@
                 state.draftPrefs = {
                     preferred_genres: [],
                     excluded_genres: [],
+                    preferred_providers: [],
                     taste_mode: 'balanced',
                     min_rating: 0,
                     preferred_languages: [],
@@ -2491,7 +2785,7 @@
                 state.watchedSelectedMap.delete(mid);
                 renderWatchedSearchResults();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.watchedBatchAddBtn.addEventListener('click', async () => {
@@ -2513,14 +2807,14 @@
                 state.watchedSelectedMap.clear();
                 renderWatchedSearchResults();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.clearAllWatchedBtn.addEventListener('click', async () => {
                 await apiFetch('/api/watched', { method: 'DELETE' });
                 await loadWatchedListRows();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.watchedModalBody.addEventListener('click', async (e) => {
@@ -2529,7 +2823,7 @@
                     await apiFetch(`/api/watched/${restoreBtn.dataset.id}`, { method: 'DELETE' });
                     await loadWatchedListRows();
                     await loadPreferences();
-                    await loadRecommendations();
+                    await refreshCurrentMainView();
                 }
             });
 
@@ -2543,7 +2837,7 @@
                 await apiFetch('/api/wishlist', { method: 'DELETE' });
                 await loadWishlistRows();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.wishlistModalBody.addEventListener('click', async (e) => {
@@ -2557,7 +2851,7 @@
                     await apiFetch(`/api/wishlist/${completeBtn.dataset.id}/complete`, { method: 'POST' });
                     await loadWishlistRows();
                     await loadPreferences();
-                    await loadRecommendations();
+                    await refreshCurrentMainView();
                     return;
                 }
                 const removeBtn = e.target.closest('.js-remove-wish');
@@ -2565,7 +2859,7 @@
                     await apiFetch(`/api/wishlist/${removeBtn.dataset.id}`, { method: 'DELETE' });
                     await loadWishlistRows();
                     await loadPreferences();
-                    await loadRecommendations();
+                    await refreshCurrentMainView();
                 }
             });
 
@@ -2607,7 +2901,7 @@
                 state.wishSelectedMap.delete(mid);
                 renderWishSearchResults();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             els.wishBatchAddBtn.addEventListener('click', async () => {
@@ -2631,7 +2925,7 @@
                 state.wishSelectedMap.clear();
                 renderWishSearchResults();
                 await loadPreferences();
-                await loadRecommendations();
+                await refreshCurrentMainView();
             });
 
             // 인증 모달 이벤트
@@ -2678,12 +2972,12 @@
             });
 
             // 메인 필터 & 카드 클릭 이벤트
-            els.genreSelect.addEventListener('change', loadRecommendations);
-            els.applyFilterBtn.addEventListener('click', loadRecommendations);
+            els.genreSelect.addEventListener('change', refreshCurrentMainView);
+            els.applyFilterBtn.addEventListener('click', refreshCurrentMainView);
 
             els.includeOstToggle.addEventListener('change', () => {
                 localStorage.setItem(STORAGE_OST_PREF, String(els.includeOstToggle.checked));
-                loadRecommendations();
+                refreshCurrentMainView();
             });
 
             document.querySelectorAll('.preset-chips .chip').forEach((chip) => {
@@ -2692,7 +2986,7 @@
                     chip.classList.add('active');
                     els.yearFromInput.value = chip.dataset.from || '';
                     els.yearToInput.value = chip.dataset.to || '';
-                    loadRecommendations();
+                    refreshCurrentMainView();
                 });
             });
 
@@ -2709,7 +3003,7 @@
                 }
                 const watchedBtn = e.target.closest('.js-mark-watched');
                 if (watchedBtn) {
-                    markMovieWatched(watchedBtn.dataset.id, watchedBtn.dataset.title, watchedBtn.dataset.poster);
+                    markMovieWatched(watchedBtn);
                     return;
                 }
                 const ostBtn = e.target.closest('.js-load-ost');
@@ -2740,6 +3034,7 @@
                 await restoreSession();
                 await checkHealth();
                 await loadGenres();
+                await loadOttProviders();
                 await loadPreferences();
                 await loadRecommendations();
             })();

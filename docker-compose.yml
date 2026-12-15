@@ -23,6 +23,9 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-movie_user}:${POSTGRES_PASSWORD:-movie_pass}@postgres-db:5432/${POSTGRES_DB:-movie_db}
+      MEDIA_CACHE_DIR: /app/media_files
+    volumes:
+      - media_files:/app/media_files
     ports:
       - "5000:5000"
     depends_on:
@@ -43,8 +46,11 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-movie_user}:${POSTGRES_PASSWORD:-movie_pass}@postgres-db:5432/${POSTGRES_DB:-movie_db}
+      MEDIA_CACHE_DIR: /app/media_files
       COLLECT_INTERVAL_SECONDS: ${COLLECT_INTERVAL_SECONDS:-21600}
       INITIAL_SEED_PAGES: ${INITIAL_SEED_PAGES:-5}
+    volumes:
+      - media_files:/app/media_files
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -60,3 +66,4 @@ services:
 
 volumes:
   postgres_data:
+  media_files:
