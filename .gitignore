@@ -1,7 +1,9 @@
-# 민감 환경 변수 (절대 커밋 금지)
+# 민감 환경 변수 및 OAuth 비밀 파일 (절대 커밋 금지)
 .env
 .env.*
 !.env.example
+client_secret*.json
+.jwt_secret
 
 # Python 캐시 및 가상환경
 __pycache__/

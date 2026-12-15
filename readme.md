@@ -16,5 +16,5 @@ mlops 프로젝트 레벨 2까지 순차적으로 진행
 
 추천 설정에 연도를 특정하여 기간별 추천도 가능하게
 
-
+stack : python html css 
 data base : PostgreSQL 17

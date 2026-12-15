@@ -4,6 +4,7 @@ from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
 import db
+import auth
 from tmdb_api_client import (
     get_tmdb_api_key,
     get_youtube_api_key,
@@ -45,7 +46,7 @@ def apply_cors_and_pna_headers(response):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Client-Id"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Client-Id, Authorization"
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
 
@@ -64,6 +65,34 @@ def _get_client_id():
         or ""
     ).strip()
     return cid[:128] if cid else "anonymous"
+
+
+def _extract_bearer_token():
+    header = (request.headers.get("Authorization") or "").strip()
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return ""
+
+
+def _get_authenticated_user():
+    token = _extract_bearer_token()
+    if not token:
+        return None
+    payload = auth.decode_access_token(token)
+    if not payload or not payload.get("sub"):
+        return None
+    try:
+        return db.get_user_by_id(int(payload["sub"]))
+    except (ValueError, TypeError):
+        return None
+
+
+def _resolve_owner_key():
+    """로그인된 회원이면 'user:{id}', 비로그인이면 브라우저 'client_id'를 반환합니다."""
+    user = _get_authenticated_user()
+    if user:
+        return f"user:{user['id']}"
+    return _get_client_id()
 
 
 def _parse_optional_int(value):
@@ -117,7 +146,6 @@ def _enrich_movie(movie, genre_map, include_ost=True):
     if not movie.get("ost_checked") and include_ost and is_youtube_quota_available():
         ost_query = f"{movie['title']} Official OST"
         ost_results = search_youtube(ost_query, max_results=1, official_only=True)
-        # 호출 직후 할당량 쿨다운에 걸리지 않은 정상 응답인 경우에만 캐시 확정 저장
         if is_youtube_quota_available():
             ost_item = ost_results[0] if ost_results else None
             db.save_ost_cache(mid, ost_item)
@@ -144,6 +172,10 @@ def _enrich_movie(movie, genre_map, include_ost=True):
     return movie
 
 
+# -------------------------
+# 헬스체크 및 인증(Auth) API
+# -------------------------
+
 @app.route("/api/health", methods=["GET", "OPTIONS"])
 def api_health():
     if request.method == "OPTIONS":
@@ -157,6 +189,7 @@ def api_health():
                 "tmdb_configured": bool(get_tmdb_api_key()),
                 "youtube_configured": bool(get_youtube_api_key()),
                 "youtube_quota_available": is_youtube_quota_available(),
+                "google_auth_configured": bool(auth.get_google_client_id()),
                 "datacenter": stats,
             }
         )
@@ -164,6 +197,157 @@ def api_health():
         logger.exception("헬스체크 오류: %s", exc)
         return jsonify({"status": "error", "message": str(exc)}), 500
 
+
+@app.route("/api/auth/config", methods=["GET", "OPTIONS"])
+def api_auth_config():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    g_cid = auth.get_google_client_id()
+    return jsonify(
+        {
+            "email_enabled": True,
+            "google_enabled": bool(g_cid),
+            "google_client_id": g_cid or None,
+        }
+    )
+
+
+@app.route("/api/auth/register", methods=["POST", "OPTIONS"])
+def api_auth_register():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    payload = request.get_json(silent=True) or {}
+    email = (payload.get("email") or "").strip().lower()
+    password = payload.get("password") or ""
+    display_name = (payload.get("display_name") or "").strip()
+    anon_client_id = _get_client_id()
+
+    if not auth.validate_email_format(email):
+        return jsonify({"error": "올바른 이메일 주소를 입력해 주세요."}), 400
+    if len(password) < 8:
+        return jsonify({"error": "비밀번호는 8자 이상으로 설정해 주세요."}), 400
+
+    try:
+        user = db.create_email_user(
+            email=email,
+            password_hash=auth.hash_password(password),
+            display_name=display_name,
+        )
+    except ValueError as exc:
+        reason = str(exc)
+        if reason == "google_account_exists":
+            return jsonify(
+                {"error": "이미 Google 로그인으로 가입된 이메일입니다. Google 로그인 버튼을 이용해 주세요."}
+            ), 409
+        return jsonify({"error": "이미 가입된 이메일 주소입니다."}), 409
+
+    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    token = auth.create_access_token(user)
+    return jsonify(
+        {
+            "token": token,
+            "user": auth.serialize_public_user(user),
+            "merged_watched": merged,
+        }
+    ), 201
+
+
+@app.route("/api/auth/login", methods=["POST", "OPTIONS"])
+def api_auth_login():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    payload = request.get_json(silent=True) or {}
+    email = (payload.get("email") or "").strip().lower()
+    password = payload.get("password") or ""
+    anon_client_id = _get_client_id()
+
+    if not email or not password:
+        return jsonify({"error": "이메일과 비밀번호를 모두 입력해 주세요."}), 400
+
+    user = db.get_user_by_email(email)
+    if not user:
+        return jsonify({"error": "이메일 또는 비밀번호가 일치하지 않습니다."}), 401
+
+    if user.get("google_sub") and not user.get("password_hash"):
+        return jsonify(
+            {"error": "Google 로그인으로 가입된 계정입니다. Google 로그인 버튼을 이용해 주세요."}
+        ), 400
+
+    if not auth.verify_password(user.get("password_hash"), password):
+        return jsonify({"error": "이메일 또는 비밀번호가 일치하지 않습니다."}), 401
+
+    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    token = auth.create_access_token(user)
+    return jsonify(
+        {
+            "token": token,
+            "user": auth.serialize_public_user(user),
+            "merged_watched": merged,
+        }
+    )
+
+
+@app.route("/api/auth/google", methods=["POST", "OPTIONS"])
+def api_auth_google():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    payload = request.get_json(silent=True) or {}
+    credential = (payload.get("credential") or "").strip()
+    anon_client_id = _get_client_id()
+
+    if not credential:
+        return jsonify({"error": "Google 인증 토큰이 전달되지 않았습니다."}), 400
+
+    try:
+        g_info = auth.verify_google_credential(credential)
+    except Exception as exc:
+        logger.warning("Google ID 토큰 검증 실패: %s", exc)
+        return jsonify({"error": "Google 로그인 검증에 실패했습니다. 잠시 후 다시 시도해 주세요."}), 401
+
+    user = db.upsert_google_user(
+        google_sub=g_info["google_sub"],
+        email=g_info["email"],
+        display_name=g_info["display_name"],
+        avatar_url=g_info["avatar_url"],
+    )
+    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    token = auth.create_access_token(user)
+    return jsonify(
+        {
+            "token": token,
+            "user": auth.serialize_public_user(user),
+            "merged_watched": merged,
+        }
+    )
+
+
+@app.route("/api/auth/me", methods=["GET", "OPTIONS"])
+def api_auth_me():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    token = _extract_bearer_token()
+    if not token:
+        return jsonify({"authenticated": False, "user": None})
+
+    user = _get_authenticated_user()
+    if not user:
+        return jsonify({"authenticated": False, "user": None}), 401
+
+    return jsonify({"authenticated": True, "user": auth.serialize_public_user(user)})
+
+
+# -------------------------
+# 영화 추천 및 시청 이력 API
+# -------------------------
 
 @app.route("/api/genres", methods=["GET", "OPTIONS"])
 def api_genres():
@@ -176,7 +360,7 @@ def api_genres():
 
 @app.route("/api/recommendations", methods=["GET", "OPTIONS"])
 def api_recommendations():
-    """비로그인 장르·연도 필터 및 시청 완료 제외 기준 인기 영화 10선을 반환합니다."""
+    """장르·연도 필터 및 회원(또는 비로그인) 시청 완료 제외 기준 인기 영화 10선을 반환합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -194,7 +378,7 @@ def api_recommendations():
 
     limit = min(max(_parse_optional_int(request.args.get("limit")) or 10, 1), 20)
     include_ost = request.args.get("include_ost", "false").lower() == "true"
-    client_id = _get_client_id()
+    owner_key = _resolve_owner_key()
 
     _, genre_map = _ensure_genres_map()
 
@@ -202,11 +386,10 @@ def api_recommendations():
         genre_id=genre_id,
         year_from=year_from,
         year_to=year_to,
-        client_id=client_id,
+        client_id=owner_key,
         limit=limit,
     )
 
-    # DB 내 미시청 후보가 부족하면 TMDB Discover에서 실시간 보충 적재하여 10개 유지
     if len(rows) < limit and get_tmdb_api_key():
         for page in range(1, 5):
             discovered = discover_movies(
@@ -223,14 +406,14 @@ def api_recommendations():
                 genre_id=genre_id,
                 year_from=year_from,
                 year_to=year_to,
-                client_id=client_id,
+                client_id=owner_key,
                 limit=limit,
             )
             if len(rows) >= limit or page >= discovered.get("total_pages", 1):
                 break
 
     enriched = [_enrich_movie(dict(m), genre_map, include_ost=include_ost) for m in rows]
-    watched_list = db.list_watched_movies(client_id)
+    watched_list = db.list_watched_movies(owner_key)
 
     return jsonify(
         {
@@ -241,6 +424,7 @@ def api_recommendations():
                 "year_to": year_to,
                 "include_ost": include_ost,
             },
+            "owner_type": "user" if owner_key.startswith("user:") else "guest",
             "watched_count": len(watched_list),
             "movies": enriched,
         }
@@ -292,11 +476,11 @@ def api_watched():
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
-    client_id = _get_client_id()
+    owner_key = _resolve_owner_key()
 
     if request.method == "GET":
-        items = db.list_watched_movies(client_id)
-        return jsonify({"client_id": client_id, "count": len(items), "items": items})
+        items = db.list_watched_movies(owner_key)
+        return jsonify({"owner_key": owner_key, "count": len(items), "items": items})
 
     if request.method == "POST":
         payload = request.get_json(silent=True) or {}
@@ -304,16 +488,16 @@ def api_watched():
         if not movie_id:
             return jsonify({"error": "유효한 movie_id가 필요합니다."}), 400
         db.add_watched_movie(
-            client_id=client_id,
+            client_id=owner_key,
             movie_id=movie_id,
             movie_title=payload.get("title") or "",
             poster_path=payload.get("poster_path"),
         )
-        items = db.list_watched_movies(client_id)
+        items = db.list_watched_movies(owner_key)
         return jsonify({"status": "added", "watched_count": len(items), "items": items})
 
     if request.method == "DELETE":
-        db.clear_watched_movies(client_id)
+        db.clear_watched_movies(owner_key)
         return jsonify({"status": "cleared", "watched_count": 0, "items": []})
 
 
@@ -322,9 +506,9 @@ def api_watched_delete_one(movie_id):
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
-    client_id = _get_client_id()
-    db.remove_watched_movie(client_id, movie_id)
-    items = db.list_watched_movies(client_id)
+    owner_key = _resolve_owner_key()
+    db.remove_watched_movie(owner_key, movie_id)
+    items = db.list_watched_movies(owner_key)
     return jsonify({"status": "removed", "watched_count": len(items), "items": items})
 
 

@@ -65,7 +65,22 @@ def _ph():
 
 def init_db():
     """데이터센터 테이블 스키마와 인덱스를 초기화합니다."""
+    user_id_col = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite() else "SERIAL PRIMARY KEY"
     statements = [
+        f"""
+        CREATE TABLE IF NOT EXISTS users (
+            id {user_id_col},
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT,
+            google_sub TEXT UNIQUE,
+            display_name TEXT NOT NULL,
+            avatar_url TEXT,
+            created_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)
+        """,
         """
         CREATE TABLE IF NOT EXISTS genres (
             id INTEGER PRIMARY KEY,
@@ -148,6 +163,148 @@ def init_db():
 def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
+
+# -------------------------
+# 회원(Users) 관리 함수
+# -------------------------
+
+def get_user_by_email(email):
+    norm_email = (email or "").strip().lower()
+    if not norm_email:
+        return None
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM users WHERE email = {p}", (norm_email,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_id(user_id):
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM users WHERE id = {p}", (int(user_id),))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_google_sub(google_sub):
+    if not google_sub:
+        return None
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM users WHERE google_sub = {p}", (str(google_sub),))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def create_email_user(email, password_hash, display_name=None):
+    norm_email = (email or "").strip().lower()
+    existing = get_user_by_email(norm_email)
+    if existing:
+        if existing.get("google_sub") and not existing.get("password_hash"):
+            raise ValueError("google_account_exists")
+        raise ValueError("email_already_exists")
+
+    name = (display_name or "").strip() or norm_email.split("@")[0]
+    p = _ph()
+    now = _now_iso()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            INSERT INTO users (email, password_hash, google_sub, display_name, avatar_url, created_at)
+            VALUES ({p}, {p}, NULL, {p}, NULL, {p})
+            """,
+            (norm_email, password_hash, name, now),
+        )
+    return get_user_by_email(norm_email)
+
+
+def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
+    norm_email = (email or "").strip().lower()
+    sub = str(google_sub).strip()
+    name = (display_name or "").strip() or norm_email.split("@")[0]
+    p = _ph()
+    now = _now_iso()
+
+    by_sub = get_user_by_google_sub(sub)
+    if by_sub:
+        with get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                f"""
+                UPDATE users
+                SET display_name = {p}, avatar_url = COALESCE({p}, avatar_url)
+                WHERE id = {p}
+                """,
+                (name or by_sub["display_name"], avatar_url, by_sub["id"]),
+            )
+        return get_user_by_id(by_sub["id"])
+
+    by_email = get_user_by_email(norm_email)
+    if by_email:
+        with get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                f"""
+                UPDATE users
+                SET google_sub = {p}, avatar_url = COALESCE({p}, avatar_url)
+                WHERE id = {p}
+                """,
+                (sub, avatar_url, by_email["id"]),
+            )
+        return get_user_by_id(by_email["id"])
+
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            INSERT INTO users (email, password_hash, google_sub, display_name, avatar_url, created_at)
+            VALUES ({p}, NULL, {p}, {p}, {p}, {p})
+            """,
+            (norm_email, sub, name, avatar_url, now),
+        )
+    return get_user_by_google_sub(sub)
+
+
+def merge_watched_movies(anon_client_id, user_id):
+    """비로그인 브라우저 client_id에 저장된 시청 완료 영화를 로그인 계정(user:ID)으로 병합합니다."""
+    cid = (anon_client_id or "").strip()
+    if not cid or cid == "anonymous" or cid.startswith("user:"):
+        return 0
+
+    user_key = f"user:{int(user_id)}"
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT movie_id, movie_title, poster_path, created_at FROM watched_movies WHERE client_id = {p}",
+            (cid,),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        if not rows:
+            return 0
+
+        insert_sql = f"""
+            INSERT INTO watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
+            VALUES ({p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (client_id, movie_id) DO NOTHING
+        """
+        for r in rows:
+            cur.execute(
+                insert_sql,
+                (user_key, int(r["movie_id"]), r["movie_title"], r["poster_path"], r["created_at"]),
+            )
+        cur.execute(f"DELETE FROM watched_movies WHERE client_id = {p}", (cid,))
+    return len(rows)
+
+
+# -------------------------
+# 영화·장르·캐시 관리 함수
+# -------------------------
 
 def upsert_genres(genres):
     if not genres:
@@ -430,6 +587,8 @@ def get_datacenter_stats():
         movies_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM genres")
         genres_cnt = cur.fetchone()["cnt"]
+        cur.execute("SELECT COUNT(*) AS cnt FROM users")
+        users_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE trailer_checked = 1")
         trailer_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE ost_checked = 1")
@@ -440,6 +599,7 @@ def get_datacenter_stats():
         "engine": "sqlite" if is_sqlite() else "postgresql",
         "movies_count": int(movies_cnt),
         "genres_count": int(genres_cnt),
+        "users_count": int(users_cnt),
         "cached_trailers": int(trailer_cnt),
         "cached_osts": int(ost_cnt),
         "collector": dict(c_row) if c_row else None,

@@ -7,6 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
         :root {
             --bg-canvas: #090b10;
@@ -22,7 +23,6 @@
             --accent-crimson-hover: #be123c;
             --accent-amber: #f59e0b;
             --accent-emerald: #10b981;
-            --accent-indigo: #6366f1;
             --focus-ring: #f8fafc;
             --radius-sm: 6px;
             --radius-md: 10px;
@@ -109,7 +109,7 @@
             border: 1px solid var(--border-subtle);
             color: var(--text-secondary);
             cursor: pointer;
-            min-height: 40px;
+            min-height: 42px;
             transition: border-color 180ms ease, background-color 180ms ease;
         }
 
@@ -147,7 +147,7 @@
             font-weight: 500;
             cursor: pointer;
             text-decoration: none;
-            transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+            transition: background-color 160ms ease, border-color 160ms ease;
         }
 
         .btn:hover {
@@ -172,6 +172,32 @@
             border-radius: 999px;
             font-size: 0.78rem;
             font-weight: 600;
+        }
+
+        .user-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            min-height: 42px;
+            border-radius: var(--radius-sm);
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            font-size: 0.86rem;
+        }
+
+        .user-avatar {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: var(--accent-crimson);
+            color: #fff;
+            font-size: 0.75rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            object-fit: cover;
         }
 
         /* 서버 연결 설정 패널 */
@@ -315,11 +341,12 @@
             cursor: pointer;
         }
 
-        /* 결과 요약 줄 */
         .results-toolbar {
             display: flex;
+            flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
             margin-bottom: 16px;
             font-size: 0.9rem;
             color: var(--text-secondary);
@@ -432,7 +459,6 @@
             overflow: hidden;
         }
 
-        /* 예고편 & OST 미디어 박스 */
         .media-section {
             margin-top: auto;
             padding-top: 10px;
@@ -547,7 +573,6 @@
             color: #fda4af;
         }
 
-        /* 상태 안내 박스 */
         .state-box {
             background: var(--bg-surface);
             border: 1px solid var(--border-subtle);
@@ -562,7 +587,7 @@
             margin-bottom: 8px;
         }
 
-        /* 시청 완료 관리 모달 & 영상 재생 모달 */
+        /* 모달 공통 */
         .modal-backdrop {
             position: fixed;
             inset: 0;
@@ -584,10 +609,14 @@
             border-radius: var(--radius-lg);
             width: 100%;
             max-width: 760px;
-            max-height: 86vh;
+            max-height: 88vh;
             display: flex;
             flex-direction: column;
             overflow: hidden;
+        }
+
+        .modal-card.auth-card {
+            max-width: 430px;
         }
 
         .modal-header {
@@ -604,7 +633,7 @@
         }
 
         .modal-body {
-            padding: 18px 20px;
+            padding: 20px;
             overflow-y: auto;
         }
 
@@ -636,6 +665,97 @@
             background: var(--bg-input);
             border: 1px solid var(--border-subtle);
             border-radius: var(--radius-sm);
+        }
+
+        /* 로그인 / 회원가입 모달 스타일 */
+        .google-signin-section {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-height: 44px;
+        }
+
+        .google-hint {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            text-align: center;
+        }
+
+        .auth-divider {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 18px 0;
+            color: var(--text-muted);
+            font-size: 0.8rem;
+        }
+
+        .auth-divider::before,
+        .auth-divider::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--border-subtle);
+        }
+
+        .auth-tabs {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            background: var(--bg-input);
+            padding: 4px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-subtle);
+            margin-bottom: 16px;
+        }
+
+        .auth-tab {
+            min-height: 38px;
+            border: 0;
+            border-radius: 4px;
+            background: transparent;
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-size: 0.86rem;
+            cursor: pointer;
+        }
+
+        .auth-tab.active {
+            background: var(--bg-elevated);
+            color: var(--text-primary);
+        }
+
+        .auth-form {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .auth-helper {
+            font-size: 0.77rem;
+            color: var(--text-muted);
+        }
+
+        .auth-alert {
+            padding: 10px 12px;
+            border-radius: var(--radius-sm);
+            font-size: 0.83rem;
+            display: none;
+        }
+
+        .auth-alert.error {
+            display: block;
+            background: rgba(225, 29, 72, 0.14);
+            border: 1px solid rgba(225, 29, 72, 0.45);
+            color: #fecdd3;
+        }
+
+        .auth-alert.success {
+            display: block;
+            background: rgba(16, 185, 129, 0.14);
+            border: 1px solid rgba(16, 185, 129, 0.45);
+            color: #a7f3d0;
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -672,7 +792,7 @@
                     </svg>
                     TMDB 맞춤 영화 추천 10선
                 </h1>
-                <p>장르 · 개봉 연도별 인기 영화 추천 · 공식 예고편 &amp; OST · 시청 완료 영화 즉시 제외</p>
+                <p>장르 · 개봉 연도별 인기 영화 추천 · 공식 예고편 &amp; OST · 계정별 시청 완료 동기화</p>
             </div>
 
             <div class="header-actions">
@@ -680,10 +800,15 @@
                     <span class="status-dot" aria-hidden="true"></span>
                     <span id="serverStatusText">Docker 서버 확인 중...</span>
                 </button>
+
                 <button type="button" id="watchedModalBtn" class="btn">
                     시청 완료 목록
                     <span id="watchedCountBadge" class="badge-count">0</span>
                 </button>
+
+                <div id="authActionArea" style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" id="openAuthModalBtn" class="btn btn-primary">로그인 / 회원가입</button>
+                </div>
             </div>
         </header>
 
@@ -751,10 +876,55 @@
 
         <div class="results-toolbar">
             <span id="resultsSummary">추천 영화 목록을 불러오는 중입니다...</span>
-            <span id="quotaHint">예고편: TMDB 공식 데이터 · OST: DB 캐시 연동</span>
+            <span id="quotaHint">예고편: TMDB 공식 데이터 · OST &amp; 시청 목록: PostgreSQL 17 동기화</span>
         </div>
 
         <main id="movieContainer" aria-live="polite"></main>
+    </div>
+
+    <!-- 로그인 / 회원가입 모달 -->
+    <div id="authModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="modal-card auth-card">
+            <div class="modal-header">
+                <h2 id="authModalTitle">로그인 · 계정 동기화</h2>
+                <button type="button" id="closeAuthModalBtn" class="btn">닫기</button>
+            </div>
+            <div class="modal-body">
+                <div class="google-signin-section">
+                    <div id="googleBtnContainer"></div>
+                    <p id="googleStatusHint" class="google-hint"></p>
+                </div>
+
+                <div class="auth-divider">또는 이메일 계정 사용</div>
+
+                <div class="auth-tabs" role="tablist" aria-label="이메일 인증 방식 선택">
+                    <button type="button" id="tabLoginBtn" class="auth-tab active" role="tab" aria-selected="true">이메일 로그인</button>
+                    <button type="button" id="tabRegisterBtn" class="auth-tab" role="tab" aria-selected="false">이메일 회원가입</button>
+                </div>
+
+                <form id="emailAuthForm" class="auth-form" novalidate>
+                    <div id="nicknameFieldWrap" class="field-group" style="display:none;">
+                        <label for="authNicknameInput">닉네임 (선택)</label>
+                        <input type="text" id="authNicknameInput" class="field-control" maxlength="32" placeholder="미입력 시 이메일 아이디 사용">
+                    </div>
+
+                    <div class="field-group">
+                        <label for="authEmailInput">이메일 주소</label>
+                        <input type="email" id="authEmailInput" class="field-control" autocomplete="email" placeholder="example@email.com" required>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="authPasswordInput">비밀번호</label>
+                        <input type="password" id="authPasswordInput" class="field-control" autocomplete="current-password" minlength="8" placeholder="비밀번호 8자 이상 입력" required>
+                        <span class="auth-helper">로그인 시 현재 브라우저에서 제외한 시청 완료 목록이 계정에 자동 병합됩니다.</span>
+                    </div>
+
+                    <div id="authAlertBox" class="auth-alert" role="alert"></div>
+
+                    <button type="submit" id="authSubmitBtn" class="btn btn-primary" style="width:100%;">이메일로 로그인</button>
+                </form>
+            </div>
+        </div>
     </div>
 
     <!-- YouTube 인앱 재생 모달 -->
@@ -798,6 +968,7 @@
             const STORAGE_API_KEY = 'movie_rec_api_base';
             const STORAGE_CLIENT_KEY = 'movie_rec_client_id';
             const STORAGE_OST_PREF = 'movie_rec_include_ost';
+            const STORAGE_AUTH_TOKEN = 'movie_rec_auth_token';
 
             function getOrCreateClientId() {
                 let cid = localStorage.getItem(STORAGE_CLIENT_KEY);
@@ -831,6 +1002,11 @@
             const state = {
                 apiBase: resolveInitialApiBase(),
                 clientId: getOrCreateClientId(),
+                authToken: localStorage.getItem(STORAGE_AUTH_TOKEN) || '',
+                currentUser: null,
+                googleClientId: null,
+                googleInitializedFor: null,
+                authMode: 'login', // 'login' | 'register'
                 genresLoaded: false,
                 movies: [],
             };
@@ -862,6 +1038,20 @@
                 videoIframe: document.getElementById('videoIframe'),
                 videoExternalLink: document.getElementById('videoExternalLink'),
                 closeVideoModalBtn: document.getElementById('closeVideoModalBtn'),
+                authActionArea: document.getElementById('authActionArea'),
+                authModal: document.getElementById('authModal'),
+                closeAuthModalBtn: document.getElementById('closeAuthModalBtn'),
+                googleBtnContainer: document.getElementById('googleBtnContainer'),
+                googleStatusHint: document.getElementById('googleStatusHint'),
+                tabLoginBtn: document.getElementById('tabLoginBtn'),
+                tabRegisterBtn: document.getElementById('tabRegisterBtn'),
+                emailAuthForm: document.getElementById('emailAuthForm'),
+                nicknameFieldWrap: document.getElementById('nicknameFieldWrap'),
+                authNicknameInput: document.getElementById('authNicknameInput'),
+                authEmailInput: document.getElementById('authEmailInput'),
+                authPasswordInput: document.getElementById('authPasswordInput'),
+                authAlertBox: document.getElementById('authAlertBox'),
+                authSubmitBtn: document.getElementById('authSubmitBtn'),
             };
 
             els.apiBaseInput.value = state.apiBase;
@@ -880,14 +1070,184 @@
                 const url = `${state.apiBase}${path}`;
                 const headers = Object.assign(
                     { 'X-Client-Id': state.clientId },
+                    state.authToken ? { 'Authorization': `Bearer ${state.authToken}` } : {},
                     options.headers || {}
                 );
                 const resp = await fetch(url, Object.assign({}, options, { headers }));
-                if (!resp.ok) {
-                    throw new Error(`HTTP ${resp.status}`);
+                let body = null;
+                const contentType = resp.headers.get('content-type') || '';
+                if (contentType.includes('application/json')) {
+                    body = await resp.json();
                 }
-                return resp.json();
+                if (!resp.ok) {
+                    const err = new Error((body && body.error) || `HTTP ${resp.status}`);
+                    err.status = resp.status;
+                    err.payload = body;
+                    throw err;
+                }
+                return body;
             }
+
+            // -------------------------
+            // 인증(구글 + 이메일) 상태 관리
+            // -------------------------
+
+            function renderAuthHeader() {
+                if (state.currentUser) {
+                    const name = state.currentUser.display_name || state.currentUser.email;
+                    const initial = (name || 'U').slice(0, 1).toUpperCase();
+                    const avatarHtml = state.currentUser.avatar_url
+                        ? `<img class="user-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
+                        : `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+                    els.authActionArea.innerHTML = `
+                        <span class="user-chip" title="${escapeHtml(state.currentUser.email)}">
+                            ${avatarHtml}
+                            <span>${escapeHtml(name)}</span>
+                        </span>
+                        <button type="button" id="logoutBtn" class="btn">로그아웃</button>
+                    `;
+                    document.getElementById('logoutBtn').addEventListener('click', handleLogout);
+                } else {
+                    els.authActionArea.innerHTML = `
+                        <button type="button" id="openAuthModalBtn" class="btn btn-primary">로그인 / 회원가입</button>
+                    `;
+                    document.getElementById('openAuthModalBtn').addEventListener('click', openAuthModal);
+                }
+            }
+
+            function setAuthAlert(message, kind = 'error') {
+                if (!message) {
+                    els.authAlertBox.className = 'auth-alert';
+                    els.authAlertBox.textContent = '';
+                    return;
+                }
+                els.authAlertBox.className = `auth-alert ${kind}`;
+                els.authAlertBox.textContent = message;
+            }
+
+            function switchAuthTab(mode) {
+                state.authMode = mode;
+                const isReg = mode === 'register';
+                els.tabLoginBtn.classList.toggle('active', !isReg);
+                els.tabLoginBtn.setAttribute('aria-selected', String(!isReg));
+                els.tabRegisterBtn.classList.toggle('active', isReg);
+                els.tabRegisterBtn.setAttribute('aria-selected', String(isReg));
+                els.nicknameFieldWrap.style.display = isReg ? 'flex' : 'none';
+                els.authPasswordInput.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+                els.authSubmitBtn.textContent = isReg ? '이메일로 회원가입' : '이메일로 로그인';
+                setAuthAlert('');
+            }
+
+            async function completeLoginSession(data) {
+                state.authToken = data.token;
+                state.currentUser = data.user;
+                localStorage.setItem(STORAGE_AUTH_TOKEN, data.token);
+                renderAuthHeader();
+                els.authModal.classList.remove('open');
+                els.emailAuthForm.reset();
+                setAuthAlert('');
+                await loadRecommendations();
+            }
+
+            async function handleLogout() {
+                state.authToken = '';
+                state.currentUser = null;
+                localStorage.removeItem(STORAGE_AUTH_TOKEN);
+                if (window.google && google.accounts && google.accounts.id) {
+                    google.accounts.id.disableAutoSelect();
+                }
+                renderAuthHeader();
+                await loadRecommendations();
+            }
+
+            async function handleGoogleCredentialResponse(response) {
+                if (!response || !response.credential) return;
+                setAuthAlert('Google 계정 인증 중...', 'success');
+                try {
+                    const data = await apiFetch('/api/auth/google', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            credential: response.credential,
+                            client_id: state.clientId,
+                        }),
+                    });
+                    await completeLoginSession(data);
+                } catch (err) {
+                    setAuthAlert(err.message || 'Google 로그인 처리에 실패했습니다.', 'error');
+                }
+            }
+
+            async function ensureAuthConfigAndGoogleBtn() {
+                try {
+                    const cfg = await apiFetch('/api/auth/config');
+                    state.googleClientId = cfg.google_client_id || null;
+                } catch (err) {
+                    state.googleClientId = null;
+                }
+
+                els.googleBtnContainer.innerHTML = '';
+                if (!state.googleClientId) {
+                    els.googleStatusHint.textContent = 'Docker 서버 연결 후 Google 로그인 버튼이 활성화됩니다.';
+                    return;
+                }
+                if (!(window.google && google.accounts && google.accounts.id)) {
+                    els.googleStatusHint.textContent = 'Google 인증 스크립트를 불러오는 중입니다. 잠시 후 다시 열어주세요.';
+                    return;
+                }
+
+                if (state.googleInitializedFor !== state.googleClientId) {
+                    google.accounts.id.initialize({
+                        client_id: state.googleClientId,
+                        callback: handleGoogleCredentialResponse,
+                    });
+                    state.googleInitializedFor = state.googleClientId;
+                }
+
+                google.accounts.id.renderButton(els.googleBtnContainer, {
+                    theme: 'filled_black',
+                    size: 'large',
+                    text: 'continue_with',
+                    shape: 'rectangular',
+                    width: 350,
+                    locale: 'ko',
+                });
+                els.googleStatusHint.textContent = '';
+            }
+
+            async function openAuthModal() {
+                switchAuthTab('login');
+                els.authModal.classList.add('open');
+                await ensureAuthConfigAndGoogleBtn();
+                els.authEmailInput.focus();
+            }
+
+            async function restoreSession() {
+                if (!state.authToken) {
+                    renderAuthHeader();
+                    return;
+                }
+                try {
+                    const data = await apiFetch('/api/auth/me');
+                    if (data && data.authenticated && data.user) {
+                        state.currentUser = data.user;
+                    } else {
+                        state.authToken = '';
+                        localStorage.removeItem(STORAGE_AUTH_TOKEN);
+                    }
+                } catch (err) {
+                    if (err.status === 401) {
+                        state.authToken = '';
+                        state.currentUser = null;
+                        localStorage.removeItem(STORAGE_AUTH_TOKEN);
+                    }
+                }
+                renderAuthHeader();
+            }
+
+            // -------------------------
+            // 영화 추천 & 서버 헬스 로직
+            // -------------------------
 
             async function checkHealth() {
                 try {
@@ -897,11 +1257,12 @@
                     const dc = data.datacenter || {};
                     els.serverStatusText.textContent = `Docker 서버 연결됨 · DB 영화 ${dc.movies_count || 0}편`;
                     els.datacenterMeta.innerHTML = [
-                        `<span>DB 엔진: <strong>${escapeHtml((dc.engine || 'postgresql').toUpperCase())}</strong></span>`,
+                        `<span>DB 엔진: <strong>${escapeHtml((dc.engine || 'postgresql').toUpperCase())} 17</strong></span>`,
                         `<span>적재 영화: <strong>${dc.movies_count || 0}편</strong></span>`,
+                        `<span>가입 회원: <strong>${dc.users_count || 0}명</strong></span>`,
                         `<span>예고편 캐시: <strong>${dc.cached_trailers || 0}건</strong></span>`,
                         `<span>OST 캐시: <strong>${dc.cached_osts || 0}건</strong></span>`,
-                        `<span>YouTube 쿼터: <strong>${data.youtube_quota_available ? '사용 가능' : '대기/제한'}</strong></span>`
+                        `<span>Google OAuth: <strong>${data.google_auth_configured ? '활성' : '미설정'}</strong></span>`
                     ].join('');
                     return true;
                 } catch (err) {
@@ -1046,7 +1407,8 @@
                     els.watchedCountBadge.textContent = data.watched_count || 0;
                     const genreLabel = els.genreSelect.options[els.genreSelect.selectedIndex]?.text || '전체 장르';
                     const yearLabel = (yf || yt) ? ` · ${yf || '전체'}~${yt || '현재'}년` : ' · 전체 연도';
-                    els.resultsSummary.textContent = `${genreLabel}${yearLabel} 기준 미시청 인기 영화 ${state.movies.length}편 (제외됨: ${data.watched_count || 0}편)`;
+                    const accountLabel = state.currentUser ? ` · [${state.currentUser.display_name} 계정 동기화]` : ' · [비로그인 브라우저 기준]';
+                    els.resultsSummary.textContent = `${genreLabel}${yearLabel} 기준 미시청 인기 영화 ${state.movies.length}편 (제외됨: ${data.watched_count || 0}편)${accountLabel}`;
                     renderMovies(state.movies);
                     checkHealth();
                 } catch (err) {
@@ -1160,6 +1522,7 @@
                 state.apiBase = val;
                 localStorage.setItem(STORAGE_API_KEY, val);
                 state.genresLoaded = false;
+                await restoreSession();
                 await loadGenres();
                 await loadRecommendations();
             });
@@ -1171,6 +1534,7 @@
                 state.apiBase = def;
                 els.apiBaseInput.value = def;
                 localStorage.removeItem(STORAGE_API_KEY);
+                await restoreSession();
                 await loadGenres();
                 await loadRecommendations();
             });
@@ -1183,6 +1547,48 @@
                     setTimeout(() => { els.copyShareUrlBtn.textContent = '공유 링크 복사'; }, 1800);
                 } catch (e) {
                     prompt('아래 공유 링크를 복사하세요:', shareUrl);
+                }
+            });
+
+            els.tabLoginBtn.addEventListener('click', () => switchAuthTab('login'));
+            els.tabRegisterBtn.addEventListener('click', () => switchAuthTab('register'));
+            els.closeAuthModalBtn.addEventListener('click', () => els.authModal.classList.remove('open'));
+
+            els.emailAuthForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const email = els.authEmailInput.value.trim();
+                const password = els.authPasswordInput.value;
+                const displayName = els.authNicknameInput.value.trim();
+
+                if (!email) {
+                    setAuthAlert('이메일 주소를 입력해 주세요.');
+                    return;
+                }
+                if (!password || password.length < 8) {
+                    setAuthAlert('비밀번호를 8자 이상 입력해 주세요.');
+                    return;
+                }
+
+                const endpoint = state.authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+                els.authSubmitBtn.disabled = true;
+                setAuthAlert('처리 중...', 'success');
+
+                try {
+                    const data = await apiFetch(endpoint, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            email: email,
+                            password: password,
+                            display_name: displayName,
+                            client_id: state.clientId,
+                        }),
+                    });
+                    await completeLoginSession(data);
+                } catch (err) {
+                    setAuthAlert(err.message || '인증 처리 중 오류가 발생했습니다.', 'error');
+                } finally {
+                    els.authSubmitBtn.disabled = false;
                 }
             });
 
@@ -1246,15 +1652,20 @@
             els.watchedModal.addEventListener('click', (e) => {
                 if (e.target === els.watchedModal) els.watchedModal.classList.remove('open');
             });
+            els.authModal.addEventListener('click', (e) => {
+                if (e.target === els.authModal) els.authModal.classList.remove('open');
+            });
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') {
                     closeVideoModal();
                     els.watchedModal.classList.remove('open');
+                    els.authModal.classList.remove('open');
                 }
             });
 
             // 초기 실행
             (async function init() {
+                await restoreSession();
                 await checkHealth();
                 await loadGenres();
                 await loadRecommendations();
