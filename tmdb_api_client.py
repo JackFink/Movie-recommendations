@@ -1,6 +1,7 @@
 import os
 import time
 import logging
+from datetime import date
 import requests
 from dotenv import load_dotenv
 
@@ -12,7 +13,6 @@ BASE_URL = "https://api.themoviedb.org/3"
 YOUTUBE_BASE_URL = "https://www.googleapis.com/youtube/v3"
 REQUEST_TIMEOUT = 10
 
-# YouTube 403 할당량 초과 발생 시 불필요한 재호출을 잠시 중단하기 위한 쿨다운 타임스탬프
 _youtube_quota_cooldown_until = 0.0
 
 OFFICIAL_CHANNEL_KEYWORDS = (
@@ -27,7 +27,6 @@ OFFICIAL_CHANNEL_KEYWORDS = (
     "studios",
     "pictures",
 )
-
 
 PLACEHOLDER_PREFIXES = ("your_", "발급받은_", "입력", "<", "replace")
 
@@ -94,24 +93,98 @@ def get_popular_movies(page=1, language="ko-KR"):
         return []
 
 
-def discover_movies(genre_id=None, year_from=None, year_to=None, page=1, language="ko-KR"):
-    """TMDB Discover 엔드포인트로 장르·연도 조건에 맞는 인기순 영화를 조회합니다."""
+def search_movies_tmdb(query, page=1, language="ko-KR"):
+    """TMDB에서 영화 제목 키워드로 영화를 검색합니다."""
+    api_key = get_tmdb_api_key()
+    q = (query or "").strip()
+    if not api_key or not q:
+        return []
+
+    endpoint = f"{BASE_URL}/search/movie"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "query": q,
+        "page": page,
+        "include_adult": "false",
+    }
+    try:
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json().get("results", [])
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("TMDB 영화 검색 오류 (status=%s)", status)
+        return []
+
+
+def discover_movies(
+    genre_id=None,
+    preferred_genres=None,
+    excluded_genres=None,
+    taste_mode="balanced",
+    min_rating=None,
+    original_language=None,
+    year_from=None,
+    year_to=None,
+    page=1,
+    language="ko-KR",
+):
+    """TMDB Discover 엔드포인트로 다중 선호 장르·제외 장르·평점·언어·성향 조건의 영화를 조회합니다."""
     api_key = get_tmdb_api_key()
     if not api_key:
         logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
         return {"results": [], "page": page, "total_pages": 0}
 
+    sort_map = {
+        "balanced": "popularity.desc",
+        "popular": "popularity.desc",
+        "acclaimed": "vote_average.desc",
+        "hidden_gem": "vote_average.desc",
+        "latest": "primary_release_date.desc",
+    }
+    sort_by = sort_map.get(taste_mode, "popularity.desc")
+
     endpoint = f"{BASE_URL}/discover/movie"
     params = {
         "api_key": api_key,
         "language": language,
-        "sort_by": "popularity.desc",
+        "sort_by": sort_by,
         "include_adult": "false",
         "include_video": "false",
         "page": page,
     }
+
     if genre_id and str(genre_id) != "all":
         params["with_genres"] = str(genre_id)
+    elif preferred_genres:
+        clean_pref = [str(int(g)) for g in preferred_genres if str(g).isdigit()]
+        if clean_pref:
+            # 파이프(|)는 다중 선호 장르 OR 조건
+            params["with_genres"] = "|".join(clean_pref)
+
+    if excluded_genres:
+        clean_excl = [str(int(g)) for g in excluded_genres if str(g).isdigit()]
+        if clean_excl:
+            params["without_genres"] = "|".join(clean_excl)
+
+    if min_rating and float(min_rating) > 0:
+        params["vote_average.gte"] = float(min_rating)
+        params["vote_count.gte"] = 30
+
+    if taste_mode == "acclaimed":
+        params["vote_count.gte"] = max(int(params.get("vote_count.gte", 0)), 150)
+    elif taste_mode == "hidden_gem":
+        params["vote_count.gte"] = max(int(params.get("vote_count.gte", 0)), 40)
+        params["vote_count.lte"] = 2500
+    elif taste_mode == "latest":
+        params["vote_count.gte"] = max(int(params.get("vote_count.gte", 0)), 5)
+        if not year_to:
+            params["primary_release_date.lte"] = date.today().isoformat()
+
+    if original_language:
+        params["with_original_language"] = str(original_language).strip()
+
     if year_from:
         params["primary_release_date.gte"] = f"{int(year_from):04d}-01-01"
     if year_to:

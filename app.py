@@ -11,6 +11,7 @@ from tmdb_api_client import (
     is_youtube_quota_available,
     get_genres,
     get_popular_movies,
+    search_movies_tmdb,
     discover_movies,
     get_movie_trailer,
     search_youtube,
@@ -45,7 +46,7 @@ def apply_cors_and_pna_headers(response):
         origin = request.headers.get("Origin", "*")
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Client-Id, Authorization"
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
@@ -114,6 +115,17 @@ def _ensure_genres_map():
     return genres, {g["id"]: g["name"] for g in genres}
 
 
+def _sync_guest_data_to_user(anon_client_id, user_id):
+    merged_watched = db.merge_watched_movies(anon_client_id, user_id)
+    merged_wishlist = db.merge_wishlist_movies(anon_client_id, user_id)
+    merged_prefs = db.merge_user_preferences(anon_client_id, user_id)
+    return {
+        "merged_watched": merged_watched,
+        "merged_wishlist": merged_wishlist,
+        "merged_preferences": merged_prefs,
+    }
+
+
 def _enrich_movie(movie, genre_map, include_ost=True):
     mid = movie["id"]
     movie["genre_names"] = [genre_map.get(gid, "기타") for gid in movie.get("genre_ids", [])]
@@ -170,6 +182,85 @@ def _enrich_movie(movie, genre_map, include_ost=True):
         movie["ost_youtube_thumbnail"] = None
 
     return movie
+
+
+def _score_and_rank_candidates(candidates, prefs, implicit_weights, genre_map, quick_genre_id, wishlist_ids):
+    if not candidates:
+        return []
+
+    max_pop = max((float(c.get("popularity") or 1.0) for c in candidates), default=1.0) or 1.0
+    pref_set = set(prefs.get("preferred_genres") or [])
+    mode = prefs.get("taste_mode") or "balanced"
+
+    scored = []
+    for raw in candidates:
+        m = dict(raw)
+        gids = m.get("genre_ids") or []
+        matched_pref = [g for g in gids if g in pref_set]
+        reasons = []
+
+        # 1. 명시적 선호 장르 가중치
+        if pref_set and not quick_genre_id:
+            if matched_pref:
+                pref_score = 40.0 + (len(matched_pref) - 1) * 15.0
+                matched_names = [genre_map.get(g, "") for g in matched_pref if genre_map.get(g)]
+                if matched_names:
+                    reasons.append("선호 장르: " + "·".join(matched_names[:2]))
+            else:
+                pref_score = -25.0
+        else:
+            pref_score = 0.0
+
+        # 2. 시청 완료 / 보고 싶은 영화 이력 기반 암묵적 취향 가중치
+        imp_vals = sorted([implicit_weights.get(g, 0.0) for g in gids], reverse=True)
+        imp_score = (
+            (imp_vals[0] * 14.0 + (imp_vals[1] * 6.0 if len(imp_vals) > 1 else 0.0))
+            if imp_vals
+            else 0.0
+        )
+        if imp_vals and imp_vals[0] >= 0.6 and not matched_pref:
+            top_gid = max(gids, key=lambda g: implicit_weights.get(g, 0.0))
+            if genre_map.get(top_gid):
+                reasons.append(f"내 취향({genre_map[top_gid]})")
+
+        # 3. 추천 성향(Taste Mode)별 품질·인기도·최신성 점수
+        pop_norm = min(1.0, float(m.get("popularity") or 0.0) / max_pop)
+        vote_avg = float(m.get("vote_average") or 0.0)
+        vote_cnt = int(m.get("vote_count") or 0)
+        conf = min(1.0, vote_cnt / 100.0) if vote_cnt > 0 else 0.5
+        eff_rating = vote_avg * (0.5 + 0.5 * conf)
+
+        if mode == "popular":
+            mode_score = pop_norm * 45.0 + eff_rating * 1.5
+            if pop_norm >= 0.5 and len(reasons) < 2:
+                reasons.append("인기 트렌드")
+        elif mode == "acclaimed":
+            mode_score = eff_rating * 6.0 + pop_norm * 10.0
+            if vote_avg >= 7.3:
+                reasons.append(f"고평점 ★{vote_avg:.1f}")
+        elif mode == "hidden_gem":
+            gem_bonus = 12.0 if (15 <= vote_cnt <= 2500 and vote_avg >= 7.0) or (vote_cnt == 0 and vote_avg >= 7.5) else 0.0
+            mode_score = eff_rating * 5.5 + gem_bonus + (1.0 - pop_norm * 0.5) * 8.0
+            if gem_bonus > 0:
+                reasons.append("숨은 명작")
+        elif mode == "latest":
+            rel_year = int(m.get("release_year") or 2000)
+            recency = max(0.0, min(30.0, (rel_year - 2000) * 1.15))
+            mode_score = recency * 1.6 + pop_norm * 15.0 + eff_rating * 1.5
+            if rel_year >= 2025:
+                reasons.append(f"{rel_year} 최신작")
+        else:
+            mode_score = pop_norm * 26.0 + eff_rating * 3.0
+            if vote_avg >= 7.7 and len(reasons) < 2:
+                reasons.append(f"평점 ★{vote_avg:.1f}")
+
+        m["match_score"] = round(pref_score + imp_score + mode_score, 2)
+        m["match_reasons"] = reasons[:2]
+        m["is_wishlisted"] = m["id"] in wishlist_ids
+        scored.append(m)
+
+    scored.sort(key=lambda x: (x["match_score"], float(x.get("popularity") or 0.0)), reverse=True)
+    return scored
 
 
 # -------------------------
@@ -237,20 +328,19 @@ def api_auth_register():
             display_name=display_name,
         )
     except ValueError as exc:
-        reason = str(exc)
-        if reason == "google_account_exists":
+        if str(exc) == "google_account_exists":
             return jsonify(
                 {"error": "이미 Google 로그인으로 가입된 이메일입니다. Google 로그인 버튼을 이용해 주세요."}
             ), 409
         return jsonify({"error": "이미 가입된 이메일 주소입니다."}), 409
 
-    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    sync_info = _sync_guest_data_to_user(anon_client_id, user["id"])
     token = auth.create_access_token(user)
     return jsonify(
         {
             "token": token,
             "user": auth.serialize_public_user(user),
-            "merged_watched": merged,
+            **sync_info,
         }
     ), 201
 
@@ -281,13 +371,13 @@ def api_auth_login():
     if not auth.verify_password(user.get("password_hash"), password):
         return jsonify({"error": "이메일 또는 비밀번호가 일치하지 않습니다."}), 401
 
-    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    sync_info = _sync_guest_data_to_user(anon_client_id, user["id"])
     token = auth.create_access_token(user)
     return jsonify(
         {
             "token": token,
             "user": auth.serialize_public_user(user),
-            "merged_watched": merged,
+            **sync_info,
         }
     )
 
@@ -317,13 +407,13 @@ def api_auth_google():
         display_name=g_info["display_name"],
         avatar_url=g_info["avatar_url"],
     )
-    merged = db.merge_watched_movies(anon_client_id, user["id"])
+    sync_info = _sync_guest_data_to_user(anon_client_id, user["id"])
     token = auth.create_access_token(user)
     return jsonify(
         {
             "token": token,
             "user": auth.serialize_public_user(user),
-            "merged_watched": merged,
+            **sync_info,
         }
     )
 
@@ -346,7 +436,35 @@ def api_auth_me():
 
 
 # -------------------------
-# 영화 추천 및 시청 이력 API
+# 취향 · 장르 설정 API
+# -------------------------
+
+@app.route("/api/preferences", methods=["GET", "POST", "PUT", "OPTIONS"])
+def api_preferences():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    owner_key = _resolve_owner_key()
+    _, genre_map = _ensure_genres_map()
+
+    if request.method in ("POST", "PUT"):
+        payload = request.get_json(silent=True) or {}
+        saved = db.save_user_preferences(owner_key, payload)
+    else:
+        saved = db.get_user_preferences(owner_key)
+
+    imp_weights = db.get_implicit_genre_weights(owner_key)
+    top_imp = sorted(imp_weights.items(), key=lambda kv: kv[1], reverse=True)[:3]
+    saved["learned_genres"] = [
+        {"id": gid, "name": genre_map.get(gid, "기타"), "weight": w}
+        for gid, w in top_imp
+        if genre_map.get(gid)
+    ]
+    return jsonify(saved)
+
+
+# -------------------------
+# 영화 검색 · 추천 · 목록 API
 # -------------------------
 
 @app.route("/api/genres", methods=["GET", "OPTIONS"])
@@ -358,74 +476,171 @@ def api_genres():
     return jsonify(genres)
 
 
-@app.route("/api/recommendations", methods=["GET", "OPTIONS"])
-def api_recommendations():
-    """장르·연도 필터 및 회원(또는 비로그인) 시청 완료 제외 기준 인기 영화 10선을 반환합니다."""
+@app.route("/api/movies/search", methods=["GET", "OPTIONS"])
+def api_movies_search():
+    """영화 제목으로 검색하여 시청 완료 또는 보고 싶은 영화에 선택·추가할 후보를 반환합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
 
-    genre_id = _parse_optional_int(request.args.get("genre_id"))
-    year_from = _parse_optional_int(request.args.get("year_from"))
-    year_to = _parse_optional_int(request.args.get("year_to"))
-    single_year = _parse_optional_int(request.args.get("year"))
-    if single_year and not year_from and not year_to:
-        year_from = single_year
-        year_to = single_year
+    q = (request.args.get("q") or "").strip()
+    if not q:
+        return jsonify({"query": "", "count": 0, "results": []})
 
-    if year_from and year_to and year_from > year_to:
-        year_from, year_to = year_to, year_from
+    owner_key = _resolve_owner_key()
+    _, genre_map = _ensure_genres_map()
+
+    results = []
+    if get_tmdb_api_key():
+        tmdb_hits = search_movies_tmdb(q, page=1)
+        if tmdb_hits:
+            db.upsert_movies(tmdb_hits)
+            results = tmdb_hits
+
+    if not results:
+        results = db.search_movies_local(q, limit=20)
+
+    watched_ids = db.get_watched_id_set(owner_key)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+
+    formatted = []
+    for m in results[:20]:
+        mid = m.get("id")
+        title = m.get("title") or m.get("original_title")
+        if not mid or not title:
+            continue
+        gids = [int(g) for g in (m.get("genre_ids") or []) if str(g).isdigit()]
+        formatted.append(
+            {
+                "id": int(mid),
+                "title": title,
+                "original_title": m.get("original_title") or "",
+                "release_date": m.get("release_date") or "",
+                "poster_path": m.get("poster_path"),
+                "vote_average": float(m.get("vote_average") or 0.0),
+                "overview": m.get("overview") or "",
+                "genre_ids": gids,
+                "genre_names": [genre_map.get(g, "기타") for g in gids],
+                "is_watched": int(mid) in watched_ids,
+                "is_wishlisted": int(mid) in wishlist_ids,
+            }
+        )
+
+    return jsonify({"query": q, "count": len(formatted), "results": formatted})
+
+
+def _refill_candidates_from_tmdb(quick_genre_id, prefs, eff_year_from, eff_year_to):
+    langs = prefs.get("preferred_languages") or [None]
+    for lang in langs[:3]:
+        for page in range(1, 3):
+            discovered = discover_movies(
+                genre_id=quick_genre_id,
+                preferred_genres=prefs.get("preferred_genres"),
+                excluded_genres=prefs.get("excluded_genres"),
+                taste_mode=prefs.get("taste_mode", "balanced"),
+                min_rating=prefs.get("min_rating"),
+                original_language=lang,
+                year_from=eff_year_from,
+                year_to=eff_year_to,
+                page=page,
+            )
+            items = discovered.get("results", [])
+            if not items:
+                break
+            db.upsert_movies(items)
+            if page >= discovered.get("total_pages", 1):
+                break
+
+
+@app.route("/api/recommendations", methods=["GET", "OPTIONS"])
+def api_recommendations():
+    """취향·장르 설정, 시청 완료 제외, 보고 싶은 영화 상태를 반영한 맞춤 영화 10선을 반환합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    owner_key = _resolve_owner_key()
+    prefs = db.get_user_preferences(owner_key)
+
+    quick_genre_id = _parse_optional_int(request.args.get("genre_id"))
+    arg_yf = _parse_optional_int(request.args.get("year_from"))
+    arg_yt = _parse_optional_int(request.args.get("year_to"))
+    single_year = _parse_optional_int(request.args.get("year"))
+    if single_year and not arg_yf and not arg_yt:
+        arg_yf = single_year
+        arg_yt = single_year
+
+    eff_year_from = arg_yf if "year_from" in request.args or single_year else prefs.get("year_from")
+    eff_year_to = arg_yt if "year_to" in request.args or single_year else prefs.get("year_to")
+    if eff_year_from and eff_year_to and eff_year_from > eff_year_to:
+        eff_year_from, eff_year_to = eff_year_to, eff_year_from
 
     limit = min(max(_parse_optional_int(request.args.get("limit")) or 10, 1), 20)
     include_ost = request.args.get("include_ost", "false").lower() == "true"
-    owner_key = _resolve_owner_key()
 
     _, genre_map = _ensure_genres_map()
 
-    rows = db.query_recommendations(
-        genre_id=genre_id,
-        year_from=year_from,
-        year_to=year_to,
-        client_id=owner_key,
-        limit=limit,
+    candidates = db.query_personalized_candidates(
+        owner_key=owner_key,
+        genre_id=quick_genre_id,
+        excluded_genres=prefs.get("excluded_genres"),
+        min_rating=prefs.get("min_rating", 0.0),
+        preferred_languages=prefs.get("preferred_languages"),
+        year_from=eff_year_from,
+        year_to=eff_year_to,
+        exclude_wishlist=prefs.get("exclude_wishlist", True),
+        pool_limit=150,
     )
 
-    if len(rows) < limit and get_tmdb_api_key():
-        for page in range(1, 5):
-            discovered = discover_movies(
-                genre_id=genre_id,
-                year_from=year_from,
-                year_to=year_to,
-                page=page,
-            )
-            results = discovered.get("results", [])
-            if not results:
-                break
-            db.upsert_movies(results)
-            rows = db.query_recommendations(
-                genre_id=genre_id,
-                year_from=year_from,
-                year_to=year_to,
-                client_id=owner_key,
-                limit=limit,
-            )
-            if len(rows) >= limit or page >= discovered.get("total_pages", 1):
-                break
+    pref_set = set(prefs.get("preferred_genres") or [])
+    matching_cnt = (
+        sum(1 for c in candidates if pref_set.intersection(c.get("genre_ids") or []))
+        if (pref_set and not quick_genre_id)
+        else len(candidates)
+    )
 
-    enriched = [_enrich_movie(dict(m), genre_map, include_ost=include_ost) for m in rows]
-    watched_list = db.list_watched_movies(owner_key)
+    if matching_cnt < max(limit, 12) and get_tmdb_api_key():
+        _refill_candidates_from_tmdb(quick_genre_id, prefs, eff_year_from, eff_year_to)
+        candidates = db.query_personalized_candidates(
+            owner_key=owner_key,
+            genre_id=quick_genre_id,
+            excluded_genres=prefs.get("excluded_genres"),
+            min_rating=prefs.get("min_rating", 0.0),
+            preferred_languages=prefs.get("preferred_languages"),
+            year_from=eff_year_from,
+            year_to=eff_year_to,
+            exclude_wishlist=prefs.get("exclude_wishlist", True),
+            pool_limit=150,
+        )
+
+    implicit_weights = db.get_implicit_genre_weights(owner_key)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+    watched_ids = db.get_watched_id_set(owner_key)
+
+    ranked = _score_and_rank_candidates(
+        candidates=candidates,
+        prefs=prefs,
+        implicit_weights=implicit_weights,
+        genre_map=genre_map,
+        quick_genre_id=quick_genre_id,
+        wishlist_ids=wishlist_ids,
+    )[:limit]
+
+    enriched = [_enrich_movie(m, genre_map, include_ost=include_ost) for m in ranked]
 
     return jsonify(
         {
             "count": len(enriched),
             "filters": {
-                "genre_id": genre_id or "all",
-                "year_from": year_from,
-                "year_to": year_to,
+                "genre_id": quick_genre_id or "all",
+                "year_from": eff_year_from,
+                "year_to": eff_year_to,
                 "include_ost": include_ost,
             },
+            "preferences": prefs,
             "owner_type": "user" if owner_key.startswith("user:") else "guest",
-            "watched_count": len(watched_list),
+            "watched_count": len(watched_ids),
+            "wishlist_count": len(wishlist_ids),
             "movies": enriched,
         }
     )
@@ -484,6 +699,11 @@ def api_watched():
 
     if request.method == "POST":
         payload = request.get_json(silent=True) or {}
+        if isinstance(payload.get("items"), list):
+            added = db.add_watched_movies_batch(owner_key, payload["items"])
+            items = db.list_watched_movies(owner_key)
+            return jsonify({"status": "added", "added_count": added, "watched_count": len(items), "items": items})
+
         movie_id = _parse_optional_int(payload.get("movie_id"))
         if not movie_id:
             return jsonify({"error": "유효한 movie_id가 필요합니다."}), 400
@@ -494,11 +714,41 @@ def api_watched():
             poster_path=payload.get("poster_path"),
         )
         items = db.list_watched_movies(owner_key)
-        return jsonify({"status": "added", "watched_count": len(items), "items": items})
+        return jsonify(
+            {
+                "status": "added",
+                "watched_count": len(items),
+                "wishlist_count": len(db.get_wishlist_id_set(owner_key)),
+                "items": items,
+            }
+        )
 
     if request.method == "DELETE":
         db.clear_watched_movies(owner_key)
         return jsonify({"status": "cleared", "watched_count": 0, "items": []})
+
+
+@app.route("/api/watched/batch", methods=["POST", "OPTIONS"])
+def api_watched_batch():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    owner_key = _resolve_owner_key()
+    payload = request.get_json(silent=True) or {}
+    batch_items = payload.get("items")
+    if not isinstance(batch_items, list) or not batch_items:
+        return jsonify({"error": "추가할 영화 목록(items)을 선택해 주세요."}), 400
+    added = db.add_watched_movies_batch(owner_key, batch_items)
+    items = db.list_watched_movies(owner_key)
+    return jsonify(
+        {
+            "status": "added",
+            "added_count": added,
+            "watched_count": len(items),
+            "wishlist_count": len(db.get_wishlist_id_set(owner_key)),
+            "items": items,
+        }
+    )
 
 
 @app.route("/api/watched/<int:movie_id>", methods=["DELETE", "OPTIONS"])
@@ -512,9 +762,85 @@ def api_watched_delete_one(movie_id):
     return jsonify({"status": "removed", "watched_count": len(items), "items": items})
 
 
+@app.route("/api/wishlist", methods=["GET", "POST", "DELETE", "OPTIONS"])
+def api_wishlist():
+    """보고 싶은 영화 목록 조회·추가(단건/다중)·전체 비우기 API."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    owner_key = _resolve_owner_key()
+
+    if request.method == "GET":
+        items = db.list_wishlist_movies(owner_key)
+        for item in items:
+            if item.get("trailer_id"):
+                item["youtube_id"] = item["trailer_id"]
+                item["youtube_title"] = item.get("trailer_title") or f"{item['movie_title']} 공식 예고편"
+                item["youtube_thumbnail"] = (
+                    item.get("trailer_thumbnail")
+                    or f"https://i.ytimg.com/vi/{item['trailer_id']}/hqdefault.jpg"
+                )
+            else:
+                item["youtube_id"] = None
+        return jsonify({"owner_key": owner_key, "count": len(items), "items": items})
+
+    if request.method == "POST":
+        payload = request.get_json(silent=True) or {}
+        if isinstance(payload.get("items"), list):
+            added = db.add_wishlist_movies_batch(owner_key, payload["items"])
+        else:
+            movie_id = _parse_optional_int(payload.get("movie_id"))
+            if not movie_id:
+                return jsonify({"error": "유효한 movie_id가 필요합니다."}), 400
+            added = db.add_wishlist_movie(
+                owner_key=owner_key,
+                movie_id=movie_id,
+                movie_title=payload.get("title") or "",
+                poster_path=payload.get("poster_path"),
+                release_date=payload.get("release_date") or "",
+                vote_average=float(payload.get("vote_average") or 0.0),
+            )
+        items = db.list_wishlist_movies(owner_key)
+        return jsonify({"status": "added", "added_count": added, "wishlist_count": len(items), "items": items})
+
+    if request.method == "DELETE":
+        db.clear_wishlist_movies(owner_key)
+        return jsonify({"status": "cleared", "wishlist_count": 0, "items": []})
+
+
+@app.route("/api/wishlist/<int:movie_id>", methods=["DELETE", "OPTIONS"])
+def api_wishlist_delete_one(movie_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    owner_key = _resolve_owner_key()
+    db.remove_wishlist_movie(owner_key, movie_id)
+    items = db.list_wishlist_movies(owner_key)
+    return jsonify({"status": "removed", "wishlist_count": len(items), "items": items})
+
+
+@app.route("/api/wishlist/<int:movie_id>/complete", methods=["POST", "OPTIONS"])
+def api_wishlist_complete(movie_id):
+    """보고 싶은 영화 목록에서 시청 완료 목록으로 원클릭 이동합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    owner_key = _resolve_owner_key()
+    db.move_wishlist_to_watched(owner_key, movie_id)
+    wish_items = db.list_wishlist_movies(owner_key)
+    watched_items = db.list_watched_movies(owner_key)
+    return jsonify(
+        {
+            "status": "completed",
+            "wishlist_count": len(wish_items),
+            "watched_count": len(watched_items),
+            "items": wish_items,
+        }
+    )
+
+
 @app.route("/api/popular_movies", methods=["GET", "OPTIONS"])
 def api_popular_movies():
-    """하위 호환용 인기 영화 목록 JSON 엔드포인트."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
