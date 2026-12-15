@@ -1,0 +1,62 @@
+services:
+  postgres-db:
+    image: postgres:17-alpine
+    container_name: movie-postgres-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-movie_db}
+      POSTGRES_USER: ${POSTGRES_USER:-movie_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-movie_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-movie_user} -d ${POSTGRES_DB:-movie_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api-server:
+    build: .
+    container_name: movie-api-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-movie_user}:${POSTGRES_PASSWORD:-movie_pass}@postgres-db:5432/${POSTGRES_DB:-movie_db}
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:5000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  data-collector:
+    build: .
+    container_name: movie-data-collector
+    command: ["python", "collector.py"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-movie_user}:${POSTGRES_PASSWORD:-movie_pass}@postgres-db:5432/${POSTGRES_DB:-movie_db}
+      COLLECT_INTERVAL_SECONDS: ${COLLECT_INTERVAL_SECONDS:-21600}
+      INITIAL_SEED_PAGES: ${INITIAL_SEED_PAGES:-5}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: movie-https-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://api-server:5000
+    depends_on:
+      api-server:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

@@ -1,0 +1,20 @@
+name: Docker & API CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t movie-recommendations:ci .
+
+      - name: Run unit tests inside Docker container
+        run: docker run --rm movie-recommendations:ci python -m pytest -v

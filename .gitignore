@@ -1,0 +1,18 @@
+# 민감 환경 변수 (절대 커밋 금지)
+.env
+.env.*
+!.env.example
+
+# Python 캐시 및 가상환경
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# 로컬 데이터 및 로그
+pgdata/
+*.db
+*.sqlite3
+*.log

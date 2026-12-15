@@ -1,128 +1,243 @@
 import os
+import time
+import logging
 import requests
-import json
-from dotenv import load_dotenv # .env 파일에서 환경 변수 로드
+from dotenv import load_dotenv
 
-load_dotenv() # 이 줄을 추가합니다.
+load_dotenv()
 
-# TMDB API 기본 URL
+logger = logging.getLogger(__name__)
+
 BASE_URL = "https://api.themoviedb.org/3"
+YOUTUBE_BASE_URL = "https://www.googleapis.com/youtube/v3"
+REQUEST_TIMEOUT = 10
 
-# 환경 변수에서 API 키 가져오기
-API_KEY = os.getenv("TMDB_API_KEY")
+# YouTube 403 할당량 초과 발생 시 불필요한 재호출을 잠시 중단하기 위한 쿨다운 타임스탬프
+_youtube_quota_cooldown_until = 0.0
 
-if not API_KEY:
-    print("오류: 환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
-    print("스크립트 실행 전에 '.env' 파일에 TMDB_API_KEY를 설정하거나, 환경 변수를 직접 설정해주세요.")
-    exit()
+OFFICIAL_CHANNEL_KEYWORDS = (
+    "official",
+    "ost",
+    "soundtrack",
+    "vevo",
+    "records",
+    "music",
+    "topic",
+    "entertainment",
+    "studios",
+    "pictures",
+)
 
-def get_genres():
+
+PLACEHOLDER_PREFIXES = ("your_", "발급받은_", "입력", "<", "replace")
+
+
+def _clean_api_key(raw_val):
+    val = (raw_val or "").strip()
+    if not val:
+        return ""
+    lower = val.lower()
+    if any(lower.startswith(p) for p in PLACEHOLDER_PREFIXES):
+        return ""
+    if not val.isascii():
+        return ""
+    return val
+
+
+def get_tmdb_api_key():
+    return _clean_api_key(os.getenv("TMDB_API_KEY"))
+
+
+def get_youtube_api_key():
+    return _clean_api_key(os.getenv("YOUTUBE_API_KEY"))
+
+
+def is_youtube_quota_available():
+    return bool(get_youtube_api_key()) and time.time() >= _youtube_quota_cooldown_until
+
+
+def get_genres(language="ko-KR"):
     """TMDB에서 영화 장르 목록을 가져옵니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
+        return []
+
     endpoint = f"{BASE_URL}/genre/movie/list"
-    params = {
-        "api_key": API_KEY,
-        "language": "ko-KR" # 한국어 장르명
-    }
+    params = {"api_key": api_key, "language": language}
     try:
-        response = requests.get(endpoint, params=params)
-        response.raise_for_status() # HTTP 오류 발생 시 예외 발생
-        data = response.json()
-        return data.get("genres", [])
-    except requests.exceptions.RequestException as e:
-        print(f"장르 목록을 가져오는 중 오류 발생: {e}")
-        return None
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json().get("genres", [])
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("장르 목록 조회 오류 (status=%s)", status)
+        return []
+
 
 def get_popular_movies(page=1, language="ko-KR"):
     """TMDB에서 인기 영화 목록을 가져옵니다."""
-    endpoint = f"{BASE_URL}/movie/popular"
-    params = {
-        "api_key": API_KEY,
-        "language": language,
-        "page": page
-    }
-    try:
-        response = requests.get(endpoint, params=params)
-        response.raise_for_status() # HTTP 오류 발생 시 예외 발생
-        data = response.json()
-        return data.get("results", [])
-    except requests.exceptions.RequestException as e:
-        print(f"인기 영화 목록을 가져오는 중 오류 발생: {e}")
-        return None
-
-# YouTube API 기본 URL
-YOUTUBE_BASE_URL = "https://www.googleapis.com/youtube/v3"
-
-# 환경 변수에서 YouTube API 키 가져오기
-YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
-
-if not YOUTUBE_API_KEY:
-    print("경고: 환경 변수 'YOUTUBE_API_KEY'가 설정되지 않았습니다. YouTube 기능이 제한될 수 있습니다.")
-
-def search_youtube(query, max_results=1, official_only=False):
-    """YouTube에서 비디오를 검색하고 비디오 ID를 반환합니다."""
-    if not YOUTUBE_API_KEY:
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
         return []
 
+    endpoint = f"{BASE_URL}/movie/popular"
+    params = {"api_key": api_key, "language": language, "page": page}
+    try:
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json().get("results", [])
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("인기 영화 조회 오류 (page=%s, status=%s)", page, status)
+        return []
+
+
+def discover_movies(genre_id=None, year_from=None, year_to=None, page=1, language="ko-KR"):
+    """TMDB Discover 엔드포인트로 장르·연도 조건에 맞는 인기순 영화를 조회합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        logger.error("환경 변수 'TMDB_API_KEY'가 설정되지 않았습니다.")
+        return {"results": [], "page": page, "total_pages": 0}
+
+    endpoint = f"{BASE_URL}/discover/movie"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "sort_by": "popularity.desc",
+        "include_adult": "false",
+        "include_video": "false",
+        "page": page,
+    }
+    if genre_id and str(genre_id) != "all":
+        params["with_genres"] = str(genre_id)
+    if year_from:
+        params["primary_release_date.gte"] = f"{int(year_from):04d}-01-01"
+    if year_to:
+        params["primary_release_date.lte"] = f"{int(year_to):04d}-12-31"
+
+    try:
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+        return {
+            "results": data.get("results", []),
+            "page": data.get("page", page),
+            "total_pages": data.get("total_pages", 0),
+        }
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("Discover 영화 조회 오류 (status=%s)", status)
+        return {"results": [], "page": page, "total_pages": 0}
+
+
+def _fetch_tmdb_videos(movie_id, language):
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return []
+    endpoint = f"{BASE_URL}/movie/{movie_id}/videos"
+    params = {"api_key": api_key, "language": language}
+    try:
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json().get("results", [])
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.warning("TMDB 비디오 조회 오류 (movie_id=%s, lang=%s, status=%s)", movie_id, language, status)
+        return []
+
+
+def get_movie_trailer(movie_id):
+    """TMDB Videos API를 사용해 YouTube 할당량 소모 없이 공식 예고편/티저 정보를 조회합니다."""
+    type_priority = {"Trailer": 0, "Teaser": 1, "Clip": 2}
+
+    for lang in ("ko-KR", "en-US"):
+        videos = _fetch_tmdb_videos(movie_id, lang)
+        yt_videos = [v for v in videos if v.get("site") == "YouTube" and v.get("key")]
+        if yt_videos:
+            yt_videos.sort(
+                key=lambda v: (
+                    0 if v.get("official") else 1,
+                    type_priority.get(v.get("type"), 3),
+                )
+            )
+            chosen = yt_videos[0]
+            vid = chosen["key"]
+            return {
+                "id": vid,
+                "title": chosen.get("name") or "공식 예고편",
+                "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                "link": f"https://www.youtube.com/watch?v={vid}",
+            }
+    return None
+
+
+def search_youtube(query, max_results=1, official_only=False):
+    """YouTube Data API v3에서 영상을 검색합니다 (할당량 403 보호 포함)."""
+    global _youtube_quota_cooldown_until
+
+    yt_key = get_youtube_api_key()
+    if not yt_key or time.time() < _youtube_quota_cooldown_until:
+        return []
+
+    fetch_count = max(max_results, 5) if official_only else max_results
     endpoint = f"{YOUTUBE_BASE_URL}/search"
     params = {
-        "key": YOUTUBE_API_KEY,
+        "key": yt_key,
         "q": query,
         "part": "snippet",
         "type": "video",
-        "maxResults": max_results,
-        "videoEmbeddable": "true" # 임베드 가능한 영상만 검색
+        "maxResults": fetch_count,
+        "videoEmbeddable": "true",
     }
+
     try:
-        response = requests.get(endpoint, params=params)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        if response.status_code in (400, 403):
+            logger.warning("YouTube API 키 오류 또는 할당량 제한(status=%s): 30분간 호출을 유예합니다.", response.status_code)
+            _youtube_quota_cooldown_until = time.time() + 1800
+            return []
         response.raise_for_status()
-        data = response.json()
-        video_ids = []
-        for item in data.get("items", []):
-            channel_title = item["snippet"]["channelTitle"]
-            # official_only가 True일 경우, 채널 이름에 특정 키워드가 포함된 경우만 추가
+        items = response.json().get("items", [])
+
+        official_matches = []
+        fallback_matches = []
+
+        for item in items:
+            vid = item.get("id", {}).get("videoId")
+            snippet = item.get("snippet", {})
+            if not vid:
+                continue
+            channel_title = snippet.get("channelTitle", "")
+            video_title = snippet.get("title", "")
+            thumbnails = snippet.get("thumbnails", {})
+            thumb_url = (
+                thumbnails.get("medium", {}).get("url")
+                or thumbnails.get("high", {}).get("url")
+                or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+            )
+            entry = {
+                "id": vid,
+                "title": video_title,
+                "channel": channel_title,
+                "thumbnail": thumb_url,
+                "link": f"https://www.youtube.com/watch?v={vid}",
+            }
+
             if official_only:
-                if any(keyword in channel_title for keyword in ["Official", "OST", "Soundtrack", "VEVO", "Records", "Music"]):
-                    video_ids.append({
-                        "id": item["id"]["videoId"],
-                        "title": item["snippet"]["title"],
-                        "thumbnail": item["snippet"]["thumbnails"]["medium"]["url"]
-                    })
-            else: # official_only가 False일 경우, 모든 결과 추가
-                video_ids.append({
-                    "id": item["id"]["videoId"],
-                    "title": item["snippet"]["title"],
-                    "thumbnail": item["snippet"]["thumbnails"]["medium"]["url"]
-                })
-        return video_ids
-    except requests.exceptions.RequestException as e:
-        print(f"YouTube 검색 중 오류 발생: {e}")
+                lower_channel = channel_title.lower()
+                lower_title = video_title.lower()
+                if any(kw in lower_channel for kw in OFFICIAL_CHANNEL_KEYWORDS):
+                    official_matches.append(entry)
+                elif any(kw in lower_title for kw in ("official", "ost", "soundtrack")):
+                    fallback_matches.append(entry)
+            else:
+                official_matches.append(entry)
+
+        chosen = official_matches if official_matches else fallback_matches
+        return chosen[:max_results]
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("YouTube 검색 오류 (query=%s, status=%s)", query, status)
         return []
-
-if __name__ == "__main__":
-    print("--- 영화 장르 목록 ---")
-    genres = get_genres()
-    if genres:
-        for genre in genres:
-            print(f"- {genre['name']} (ID: {genre['id']})")
-    else:
-        print("장르 목록을 가져오지 못했습니다.")
-
-    print("\n--- 인기 영화 목록 (첫 10개) ---")
-    popular_movies = get_popular_movies()
-    if popular_movies:
-        for i, movie in enumerate(popular_movies[:10]): # 상위 10개만 출력
-            print(f"{i+1}. {movie['title']} (평점: {movie['vote_average']})")
-            print(f"   개봉일: {movie['release_date']}")
-            print(f"   개요: {movie['overview'][:100]}...") # 개요는 100자까지만
-            print("-" * 20)
-    else:
-        print("인기 영화 목록을 가져오지 못했습니다.")
-
-    print("\n--- YouTube 검색 테스트 (예: '어벤져스 예고편') ---")
-    youtube_results = search_youtube("어벤져스 예고편", max_results=1)
-    if youtube_results:
-        for video in youtube_results:
-            print(f"제목: {video['title']}")
-            print(f"링크: https://www.youtube.com/watch?v={video['id']}")
-    else:
-        print("YouTube 검색 결과를 가져오지 못했습니다.")

@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+__pycache__
+*.py[cod]
+.venv
+venv
+.pytest_cache
+pgdata
+image*.png
