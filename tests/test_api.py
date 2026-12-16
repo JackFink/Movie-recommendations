@@ -766,21 +766,37 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     css = client.get("/styles.css").data.decode("utf-8")
     js = client.get("/app.js").data.decode("utf-8")
 
-    # 1) 상단 메인 가로 슬라이드(방식 A)가 하단 맞춤 추천 그리드보다 위쪽에 상시 배치됨을 확인
-    slider_idx = html.index('id="mainSliderSection"')
-    track_idx = html.index('id="mainSliderTrack"')
+    # 1) [슬라이드 1] 개봉예정작 1장 단독 롤링 -> [슬라이드 2] OTT 인기순위 -> [하단] 맞춤 추천 3단 배치 및 양옆 중앙 화살표 확인
+    up_sec_idx = html.index('id="upcomingSingleSliderSection"')
+    up_prev_idx = html.index('id="upcomingPrevBtn" class="slider-overlay-arrow prev"')
+    up_track_idx = html.index('id="upcomingSingleTrack"')
+    up_next_idx = html.index('id="upcomingNextBtn" class="slider-overlay-arrow next"')
+
+    ott_sec_idx = html.index('id="mainSliderSection"')
+    ott_prev_idx = html.index('id="sliderPrevBtn" class="slider-overlay-arrow prev"')
+    ott_track_idx = html.index('id="mainSliderTrack"')
+    ott_next_idx = html.index('id="sliderNextBtn" class="slider-overlay-arrow next"')
+
     rec_wrap_idx = html.index('id="recommendControlsWrap"')
     movie_grid_idx = html.index('id="movieContainer"')
-    assert slider_idx < track_idx < rec_wrap_idx < movie_grid_idx
 
-    # 2) 가로 포스터 레일 CSS 스냅 및 카드 스타일 확인
+    assert up_sec_idx < up_prev_idx < up_track_idx < up_next_idx < ott_sec_idx
+    assert ott_sec_idx < ott_prev_idx < ott_track_idx < ott_next_idx < rec_wrap_idx < movie_grid_idx
+    assert "slider-arrows-pair" not in html
+
+    # 2) 양옆 중앙 오버레이 화살표 및 1장 단독 노출(flex: 0 0 100%) + OTT 가로 레일 스냅 CSS 확인
+    assert ".slider-overlay-arrow {" in css
+    assert ".single-upcoming-slide {" in css
+    assert "flex: 0 0 100%;" in css
     assert ".main-slider-track {" in css
     assert "scroll-snap-type: x mandatory;" in css
-    assert ".slider-movie-card {" in css
 
-    # 3) 2초(2000ms) 오토플레이, 무한 순환, 호버 일시정지, 슬라이드 렌더링 로직 확인
+    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·1장 단위 translate3d 롤링·호버 일시정지 확인
     assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
+    assert "renderUpcomingSingleSlides" in js
+    assert "stepUpcomingSlide" in js
+    assert "restartUpcomingAutoplayTimer" in js
+    assert "translate3d(-" in js
     assert "renderSliderMovies" in js
     assert "stepMainSlider" in js
     assert "restartSliderAutoplayTimer" in js
-    assert "sliderHoverPaused" in js

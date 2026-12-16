@@ -10,9 +10,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=13">
+    <link rel="stylesheet" href="./styles.css?v=14">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=13" defer></script>
+    <script src="./app.js?v=14" defer></script>
 </head>
 
 <body>
@@ -84,13 +84,59 @@
             <div id="cacheMetricsGrid" class="cache-metrics-grid"></div>
         </section>
 
-        <!-- 상단 메인 가로 슬라이드 (방식 A · 2초 오토플레이: 상영관 개봉예정작 & 한국 7대 OTT 실시간 인기순위) -->
-        <section id="mainSliderSection" class="main-slider-section" aria-roledescription="carousel"
-            aria-label="상영관 개봉예정작 및 OTT 인기순위 메인 슬라이드">
+        <!-- [슬라이드 1] 상영관 개봉예정작 전용 1장 단독 노출 롤링 슬라이드 (방식 1 · 2초 오토플레이 · 양옆 중앙 오버레이 화살표) -->
+        <section id="upcomingSingleSliderSection" class="main-slider-section upcoming-single-section"
+            aria-roledescription="carousel" aria-label="상영관 개봉예정작 1장 단독 롤링 슬라이드">
             <div class="slider-header-row">
-                <nav id="ottModeStrip" class="ott-mode-strip" aria-label="개봉예정작 및 OTT 인기순위 카테고리 선택">
-                    <button type="button" class="ott-tab upcoming-tab active" data-provider="upcoming">상영관 개봉예정작</button>
-                </nav>
+                <div class="upcoming-heading-group">
+                    <span class="upcoming-title-badge">상영관 개봉예정작</span>
+                    <span id="upcomingSummaryText" class="slider-summary-text">대한민국 상영관 개봉예정작을 불러오는 중...</span>
+                </div>
+
+                <div class="slider-controls-group">
+                    <div id="upcomingControlsBar" class="upcoming-bar open" aria-label="상영관 개봉예정작 정렬 및 장르 필터">
+                        <div class="upcoming-sort-group" role="group" aria-label="개봉예정작 정렬 방식">
+                            <button type="button" id="upSortDateBtn" class="chip active">개봉일 임박순 (D-Day)</button>
+                            <button type="button" id="upSortPopBtn" class="chip">기대작 인기도순</button>
+                        </div>
+                        <div style="min-width:175px;">
+                            <select id="upcomingGenreSelect" class="field-control slider-genre-select" aria-label="개봉예정작 장르 선택">
+                                <option value="all">전체 장르 개봉예정작</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <label class="ost-toggle">
+                        <input type="checkbox" id="upcomingExcludeWatchedCheck" checked>
+                        <span>시청 완료 제외</span>
+                    </label>
+
+                    <button type="button" id="upcomingAutoplayBtn" class="slider-ctrl-btn active" aria-pressed="true"
+                        title="개봉예정작 2초 자동 롤링 일시정지 / 재생">
+                        <span id="upcomingAutoplayLabel">⏸ 2초 자동</span>
+                    </button>
+                </div>
+            </div>
+
+            <div id="upcomingSingleViewport" class="single-slider-viewport">
+                <button type="button" id="upcomingPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 개봉예정작 포스터">‹</button>
+                <div id="upcomingSingleTrack" class="single-slider-track" aria-live="off">
+                    <div class="slider-empty-state">개봉예정작 슬라이드를 불러오는 중입니다...</div>
+                </div>
+                <button type="button" id="upcomingNextBtn" class="slider-overlay-arrow next" aria-label="다음 개봉예정작 포스터">›</button>
+            </div>
+
+            <div class="single-slider-footer">
+                <div id="upcomingDotsWrap" class="single-slider-dots" role="tablist" aria-label="개봉예정작 슬라이드 위치"></div>
+                <span id="upcomingIndexCounter" class="single-slider-counter">0 / 0</span>
+            </div>
+        </section>
+
+        <!-- [슬라이드 2] 한국 7대 OTT 실시간 인기순위 전용 가로 레일 슬라이드 (2초 오토플레이 · 양옆 중앙 오버레이 화살표) -->
+        <section id="mainSliderSection" class="main-slider-section" aria-roledescription="carousel"
+            aria-label="한국 7대 OTT 실시간 인기순위 슬라이드">
+            <div class="slider-header-row">
+                <nav id="ottModeStrip" class="ott-mode-strip" aria-label="OTT 실시간 인기순위 카테고리 선택"></nav>
 
                 <div class="slider-controls-group">
                     <label id="ottExcludeWatchedWrap" class="ost-toggle">
@@ -98,38 +144,22 @@
                         <span>시청 완료 제외</span>
                     </label>
                     <button type="button" id="sliderAutoplayBtn" class="slider-ctrl-btn active" aria-pressed="true"
-                        title="2초 자동 슬라이드 일시정지 / 재생">
+                        title="인기순위 2초 자동 슬라이드 일시정지 / 재생">
                         <span id="sliderAutoplayLabel">⏸ 2초 자동</span>
                     </button>
-                    <div class="slider-arrows-pair" role="group" aria-label="슬라이드 좌우 이동">
-                        <button type="button" id="sliderPrevBtn" class="slider-arrow-btn" aria-label="이전 영화 슬라이드">‹</button>
-                        <button type="button" id="sliderNextBtn" class="slider-arrow-btn" aria-label="다음 영화 슬라이드">›</button>
-                    </div>
                 </div>
             </div>
 
             <div class="slider-subbar">
-                <span id="sliderSummaryText" class="slider-summary-text">상영관 개봉예정작 및 극장 개봉일정을 불러오는 중...</span>
-
-                <!-- 상영관 개봉예정작 탭 활성 시 표시되는 정렬 · 장르 인라인 컨트롤 -->
-                <div id="upcomingControlsBar" class="upcoming-bar open" aria-label="상영관 개봉예정작 정렬 및 장르 필터">
-                    <div class="upcoming-sort-group" role="group" aria-label="개봉예정작 정렬 방식">
-                        <span class="preset-label">정렬:</span>
-                        <button type="button" id="upSortDateBtn" class="chip active">개봉일 임박순 (D-Day)</button>
-                        <button type="button" id="upSortPopBtn" class="chip">기대작 인기도순</button>
-                    </div>
-                    <div style="min-width:190px;">
-                        <select id="upcomingGenreSelect" class="field-control slider-genre-select" aria-label="개봉예정작 장르 선택">
-                            <option value="all">전체 장르 개봉예정작</option>
-                        </select>
-                    </div>
-                </div>
+                <span id="sliderSummaryText" class="slider-summary-text">한국 7대 OTT 실시간 인기 TOP 10을 불러오는 중...</span>
             </div>
 
             <div id="mainSliderViewport" class="main-slider-viewport">
+                <button type="button" id="sliderPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 인기순위 슬라이드">‹</button>
                 <div id="mainSliderTrack" class="main-slider-track" aria-live="off">
-                    <div class="slider-empty-state">슬라이드 목록을 불러오는 중입니다...</div>
+                    <div class="slider-empty-state">인기순위 슬라이드를 불러오는 중입니다...</div>
                 </div>
+                <button type="button" id="sliderNextBtn" class="slider-overlay-arrow next" aria-label="다음 인기순위 슬라이드">›</button>
             </div>
         </section>
 
