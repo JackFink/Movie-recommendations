@@ -368,6 +368,7 @@ def init_db():
             release_year INTEGER,
             release_date TEXT,
             genre TEXT,
+            subgenres_json TEXT NOT NULL DEFAULT '[]',
             track_count INTEGER,
             total_duration_ms INTEGER,
             artwork_remote_url TEXT,
@@ -393,9 +394,11 @@ def init_db():
             release_year INTEGER,
             release_date TEXT,
             genre TEXT,
+            subgenres_json TEXT NOT NULL DEFAULT '[]',
             duration_ms INTEGER,
             itunes_track_id TEXT,
             youtube_video_id TEXT,
+            audio_youtube_id TEXT,
             movie_id INTEGER,
             artwork_remote_url TEXT,
             artwork_filename TEXT,
@@ -487,6 +490,19 @@ def init_db():
                 cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN track_number INTEGER")
             if "disc_number" not in mt_cols:
                 cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN disc_number INTEGER")
+            if "subgenres_json" not in mt_cols:
+                cur.execute(
+                    f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN subgenres_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "audio_youtube_id" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN audio_youtube_id TEXT")
+
+            cur.execute(f"PRAGMA {CACHE_SCHEMA}.table_info(music_albums)")
+            ma_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "subgenres_json" not in ma_cols:
+                cur.execute(
+                    f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN subgenres_json TEXT NOT NULL DEFAULT '[]'"
+                )
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
@@ -506,6 +522,13 @@ def init_db():
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS itunes_collection_id TEXT")
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS track_number INTEGER")
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS disc_number INTEGER")
+            cur.execute(
+                f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS subgenres_json TEXT NOT NULL DEFAULT '[]'"
+            )
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS audio_youtube_id TEXT")
+            cur.execute(
+                f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS subgenres_json TEXT NOT NULL DEFAULT '[]'"
+            )
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
         cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
@@ -2512,6 +2535,15 @@ def get_music_artwork_remote_url(artwork_filename):
         return arow["artwork_remote_url"] if arow else None
 
 
+def _serialize_subgenres_json(val):
+    if isinstance(val, list):
+        cleaned = [str(x).strip() for x in val if str(x).strip()]
+        return json.dumps(list(dict.fromkeys(cleaned)), ensure_ascii=False)
+    if isinstance(val, str) and val.strip().startswith("["):
+        return val.strip()
+    return "[]"
+
+
 def upsert_music_tracks(tracks):
     if not tracks:
         return 0
@@ -2521,15 +2553,15 @@ def upsert_music_tracks(tracks):
         INSERT INTO {CACHE_SCHEMA}.music_tracks (
             track_key, title, artist_name, album_name, album_key, itunes_collection_id,
             track_number, disc_number, release_year, release_date,
-            genre, duration_ms, itunes_track_id, youtube_video_id, movie_id,
-            artwork_remote_url, artwork_filename, preview_url, source_provider,
+            genre, subgenres_json, duration_ms, itunes_track_id, youtube_video_id, audio_youtube_id,
+            movie_id, artwork_remote_url, artwork_filename, preview_url, source_provider,
             metadata_enriched, created_at, updated_at
         )
         VALUES (
             {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p}, {p},
-            {p}, {p}, {p}, {p},
             {p}, {p}, {p}
         )
         ON CONFLICT (track_key) DO UPDATE SET
@@ -2543,9 +2575,14 @@ def upsert_music_tracks(tracks):
             release_year = COALESCE(EXCLUDED.release_year, music_tracks.release_year),
             release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_tracks.release_date),
             genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_tracks.genre),
+            subgenres_json = CASE
+                WHEN EXCLUDED.subgenres_json IS NOT NULL AND EXCLUDED.subgenres_json != '[]' THEN EXCLUDED.subgenres_json
+                ELSE COALESCE(music_tracks.subgenres_json, '[]')
+            END,
             duration_ms = COALESCE(EXCLUDED.duration_ms, music_tracks.duration_ms),
             itunes_track_id = COALESCE(NULLIF(EXCLUDED.itunes_track_id, ''), music_tracks.itunes_track_id),
             youtube_video_id = COALESCE(NULLIF(EXCLUDED.youtube_video_id, ''), music_tracks.youtube_video_id),
+            audio_youtube_id = COALESCE(NULLIF(EXCLUDED.audio_youtube_id, ''), music_tracks.audio_youtube_id),
             movie_id = COALESCE(EXCLUDED.movie_id, music_tracks.movie_id),
             artwork_remote_url = COALESCE(NULLIF(EXCLUDED.artwork_remote_url, ''), music_tracks.artwork_remote_url),
             artwork_filename = COALESCE(NULLIF(EXCLUDED.artwork_filename, ''), music_tracks.artwork_filename),
@@ -2572,6 +2609,9 @@ def upsert_music_tracks(tracks):
                 except (TypeError, ValueError):
                     return None
 
+            sub_json = _serialize_subgenres_json(
+                t.get("subgenres") if t.get("subgenres") is not None else t.get("subgenres_json")
+            )
             cur.execute(
                 sql,
                 (
@@ -2586,9 +2626,11 @@ def upsert_music_tracks(tracks):
                     _opt_int(t.get("release_year")),
                     (t.get("release_date") or "").strip() or None,
                     (t.get("genre") or "").strip() or None,
+                    sub_json,
                     _opt_int(t.get("duration_ms")),
                     (str(t["itunes_track_id"]).strip() if t.get("itunes_track_id") else None),
                     (str(t["youtube_video_id"]).strip() if t.get("youtube_video_id") else None),
+                    (str(t["audio_youtube_id"]).strip() if t.get("audio_youtube_id") else None),
                     _opt_int(t.get("movie_id")),
                     (t.get("artwork_remote_url") or "").strip() or None,
                     (t.get("artwork_filename") or "").strip() or None,
@@ -2624,8 +2666,9 @@ def replace_music_chart_entries(chart_code, track_keys_ordered):
     return len(clean_keys)
 
 
-def fetch_music_chart(chart_code, limit=20):
+def fetch_music_chart(chart_code, limit=None):
     p = _ph()
+    limit_sql = f"LIMIT {p}" if (limit is not None and int(limit) > 0) else ""
     sql = f"""
         SELECT
             ce.chart_code,
@@ -2642,9 +2685,11 @@ def fetch_music_chart(chart_code, limit=20):
             mt.release_year,
             mt.release_date,
             mt.genre,
+            mt.subgenres_json,
             mt.duration_ms,
             mt.itunes_track_id,
             mt.youtube_video_id,
+            mt.audio_youtube_id,
             mt.movie_id,
             mt.artwork_remote_url,
             mt.artwork_filename,
@@ -2657,11 +2702,12 @@ def fetch_music_chart(chart_code, limit=20):
         LEFT JOIN {CACHE_SCHEMA}.movies mv ON mv.id = mt.movie_id
         WHERE ce.chart_code = {p}
         ORDER BY ce.rank_order ASC
-        LIMIT {p}
+        {limit_sql}
     """
+    params = (str(chart_code), int(limit)) if limit_sql else (str(chart_code),)
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(sql, (str(chart_code), int(limit)))
+        cur.execute(sql, params)
         rows = [dict(r) for r in cur.fetchall()]
     updated_at = rows[0]["chart_updated_at"] if rows else None
     return {
@@ -2671,19 +2717,30 @@ def fetch_music_chart(chart_code, limit=20):
     }
 
 
-def update_music_track_youtube_id(track_key, youtube_video_id):
-    if not track_key or not youtube_video_id:
+def update_music_track_youtube_id(track_key, youtube_video_id, audio_youtube_id=None):
+    if not track_key or (not youtube_video_id and not audio_youtube_id):
         return False
     p = _ph()
     now = _now_iso()
     sql = f"""
         UPDATE {CACHE_SCHEMA}.music_tracks
-        SET youtube_video_id = {p}, updated_at = {p}
+        SET
+            youtube_video_id = COALESCE(NULLIF({p}, ''), youtube_video_id),
+            audio_youtube_id = COALESCE(NULLIF({p}, ''), audio_youtube_id),
+            updated_at = {p}
         WHERE track_key = {p}
     """
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(sql, (str(youtube_video_id).strip(), now, str(track_key).strip()))
+        cur.execute(
+            sql,
+            (
+                str(youtube_video_id or "").strip(),
+                str(audio_youtube_id or "").strip(),
+                now,
+                str(track_key).strip(),
+            ),
+        )
         return cur.rowcount > 0
 
 
@@ -2694,9 +2751,9 @@ def fetch_music_tracks_catalog(query=None, year=None, genre=None, limit=100, off
     if query and str(query).strip():
         q_like = f"%{str(query).strip().lower()}%"
         wheres.append(
-            f"(LOWER(mt.title) LIKE {p} OR LOWER(mt.artist_name) LIKE {p} OR LOWER(COALESCE(mt.album_name, '')) LIKE {p})"
+            f"(LOWER(mt.title) LIKE {p} OR LOWER(mt.artist_name) LIKE {p} OR LOWER(COALESCE(mt.album_name, '')) LIKE {p} OR LOWER(COALESCE(mt.subgenres_json, '')) LIKE {p})"
         )
-        params.extend([q_like, q_like, q_like])
+        params.extend([q_like, q_like, q_like, q_like])
     if year:
         try:
             wheres.append(f"mt.release_year = {p}")
@@ -2704,8 +2761,9 @@ def fetch_music_tracks_catalog(query=None, year=None, genre=None, limit=100, off
         except (TypeError, ValueError):
             pass
     if genre and str(genre).strip():
-        wheres.append(f"LOWER(COALESCE(mt.genre, '')) = LOWER({p})")
-        params.append(str(genre).strip())
+        g_clean = str(genre).strip().lower()
+        wheres.append(f"(LOWER(COALESCE(mt.genre, '')) = {p} OR LOWER(COALESCE(mt.subgenres_json, '')) LIKE {p})")
+        params.extend([g_clean, f"%{g_clean}%"])
 
     where_sql = ("WHERE " + " AND ".join(wheres)) if wheres else ""
     count_sql = f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.music_tracks mt {where_sql}"
@@ -2791,13 +2849,13 @@ def upsert_music_album(album):
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.music_albums (
             album_key, itunes_collection_id, album_name, artist_name,
-            release_year, release_date, genre, track_count, total_duration_ms,
+            release_year, release_date, genre, subgenres_json, track_count, total_duration_ms,
             artwork_remote_url, artwork_filename, apple_album_url, copyright,
             tracks_synced, updated_at
         )
         VALUES (
             {p}, {p}, {p}, {p},
-            {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p},
             {p}, {p}
         )
@@ -2808,6 +2866,10 @@ def upsert_music_album(album):
             release_year = COALESCE(EXCLUDED.release_year, music_albums.release_year),
             release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_albums.release_date),
             genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_albums.genre),
+            subgenres_json = CASE
+                WHEN EXCLUDED.subgenres_json IS NOT NULL AND EXCLUDED.subgenres_json != '[]' THEN EXCLUDED.subgenres_json
+                ELSE COALESCE(music_albums.subgenres_json, '[]')
+            END,
             track_count = COALESCE(EXCLUDED.track_count, music_albums.track_count),
             total_duration_ms = COALESCE(EXCLUDED.total_duration_ms, music_albums.total_duration_ms),
             artwork_remote_url = COALESCE(NULLIF(EXCLUDED.artwork_remote_url, ''), music_albums.artwork_remote_url),
@@ -2827,6 +2889,9 @@ def upsert_music_album(album):
         except (TypeError, ValueError):
             return None
 
+    sub_json = _serialize_subgenres_json(
+        album.get("subgenres") if album.get("subgenres") is not None else album.get("subgenres_json")
+    )
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
@@ -2839,6 +2904,7 @@ def upsert_music_album(album):
                 _opt_int(album.get("release_year")),
                 (album.get("release_date") or "").strip() or None,
                 (album.get("genre") or "").strip() or None,
+                sub_json,
                 _opt_int(album.get("track_count")),
                 _opt_int(album.get("total_duration_ms")),
                 (album.get("artwork_remote_url") or "").strip() or None,

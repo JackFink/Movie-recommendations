@@ -1159,14 +1159,73 @@ def test_music_album_full_tracklist_sync_and_db_accumulation(client, monkeypatch
     assert len(d2["tracks"]) == 4
 
 
+def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
+    import db
+    import music_client
+
+    # 1) 상위 장르(K-Pop) + 세부 장르(힙합/랩, 일렉트로닉 등) 함께 표기 및 영문 토픽 매핑 검증
+    subs = music_client.map_raw_tags_to_ko_subgenres(
+        [
+            "https://en.wikipedia.org/wiki/Hip_hop_music",
+            "https://en.wikipedia.org/wiki/Electronic_music",
+            "https://en.wikipedia.org/wiki/Music_of_Asia",
+        ]
+    )
+    assert subs == ["힙합/랩", "일렉트로닉"]
+    assert music_client.build_genre_display("K-Pop", subs) == "K-Pop · 힙합/랩 · 일렉트로닉"
+    assert music_client.build_genre_display("Pop", ["일렉트로닉", "팝"]) == "Pop · 일렉트로닉"
+    assert music_client.parse_iso8601_duration_ms("PT3M18S") == 198000
+
+    # 2) 고정 20곡이 아니라 차트 원본 곡수(예: 57곡) 그대로 유동 노출되는지 검증
+    dynamic_tracks = []
+    ordered_keys = []
+    for i in range(1, 58):
+        tkey = f"yt_dyn_{i:03d}"
+        ordered_keys.append(tkey)
+        dynamic_tracks.append(
+            {
+                "track_key": tkey,
+                "title": f"Dynamic Track {i}",
+                "artist_name": f"Artist {i}",
+                "album_name": f"Album {i}",
+                "release_year": 2026,
+                "genre": "K-Pop",
+                "subgenres": ["힙합/랩", "R&B"] if i % 2 == 1 else ["발라드", "싱어송라이터"],
+                "duration_ms": 205000,
+                "youtube_video_id": f"vid{i:08d}",
+                "audio_youtube_id": f"aud{i:08d}",
+                "source_provider": "ytmusic_kr",
+                "metadata_enriched": 1,
+            }
+        )
+    db.upsert_music_tracks(dynamic_tracks)
+    db.replace_music_chart_entries("kr_ytm_songs", ordered_keys)
+
+    # limit 미지정 호출 시 20개로 잘리지 않고 57곡 전체가 그대로 반환됨
+    res = client.get("/api/music/charts?chart=kr_ytm_songs")
+    assert res.status_code == 200
+    payload = res.get_json()
+    assert payload["count"] == 57
+    assert len(payload["items"]) == 57
+    assert payload["items"][0]["genre_display"] == "K-Pop · 힙합/랩 · R&B"
+    assert payload["items"][1]["genre_display"] == "K-Pop · 발라드 · 싱어송라이터"
+    assert payload["items"][0]["play_youtube_id"] == "aud00000001"
+    assert payload["items"][0]["youtube_music_url"] == "https://music.youtube.com/watch?v=aud00000001"
+
+    # 세부 장르 키워드로도 누적 음원 카탈로그 검색이 동작하는지 검증
+    rcat = client.get("/api/music/tracks?q=싱어송라이터")
+    assert rcat.status_code == 200
+    assert rcat.get_json()["total"] == 28
+
+
 def test_music_chart_ui_and_icon_only_shortcuts(client):
     # 1) 영화 메인 페이지(index.html): 최상단 헤더 바로 아래(위치 1)에 영화/음악 탭 바가 있고 음악 섹션은 분리되어 제거됨
     res_index = client.get("/")
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=24" in index_html
-    assert "./app.js?v=24" in index_html
+    assert "./styles.css?v=25" in index_html
+    assert "./app.js?v=25" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1186,8 +1245,9 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=24" in music_html
-        assert "./app.js?v=24" in music_html
+        assert "./styles.css?v=25" in music_html
+        assert "./app.js?v=25" in music_html
+        assert "https://www.youtube.com/iframe_api" in music_html
         assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
         assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
@@ -1232,6 +1292,12 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert "openMusicAlbumModal" in js
     assert "activateAlbumTrackPlayback" in js
     assert "stepAlbumTrack" in js
+    assert ".ytm-player-bar {" in css
+    assert ".ytm-play-btn {" in css
+    assert ".ytm-stage-wrap.audio-only {" in css
+    assert "launchYtmTrackEngine" in js
+    assert "toggleYtmPlayPause" in js
+    assert "genre_display" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

@@ -133,7 +133,7 @@ def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=55):
     # 5. 국내·해외 공식 음악 순위 6종 수집 및 음원 메타데이터(곡·앨범·가수·연도) 축적
     music_synced = 0
     try:
-        music_synced = music_client.sync_all_music_charts(limit=20, prefetch_artworks=True)
+        music_synced = music_client.sync_all_music_charts(limit=None, prefetch_artworks=True)
     except Exception as exc:
         logger.warning("음악 차트 동기화 중 예외 발생(무시하고 계속 진행): %s", exc)
 

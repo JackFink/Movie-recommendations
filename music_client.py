@@ -1,9 +1,11 @@
 import os
 import re
+import json
 import html
 import time
 import hashlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote
 import requests
@@ -23,7 +25,12 @@ logger = logging.getLogger(__name__)
 ITUNES_RSS_URL_TEMPLATE = "https://itunes.apple.com/{country}/rss/topsongs/limit={limit}/json"
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup"
+DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+DEEZER_ALBUM_URL_TEMPLATE = "https://api.deezer.com/album/{album_id}"
+MUSICBRAINZ_ARTIST_URL = "https://musicbrainz.org/ws/2/artist"
 MUSIC_CHART_TTL_SECONDS = int(os.getenv("MUSIC_CHART_TTL_SECONDS", "21600"))
+
+_ARTIST_SUBGENRE_CACHE = {}
 
 # 대한민국 공인 써클차트(구 가온차트) 반영 기준 국내 이용 가능 8대 음원 스트리밍 플랫폼 전수 목록
 DOMESTIC_MUSIC_PLATFORMS = [
@@ -77,52 +84,77 @@ DOMESTIC_MUSIC_PLATFORMS = [
     },
 ]
 
+# Google 공식 YouTube Music Global Charts (UCrKZcyOJVWnJ60zM1XWllNw) 재생목록 기반 8개 탭 (차트별 원본 곡 수 유동 노출)
 MUSIC_CHARTS = [
     {
-        "code": "kr_popular",
-        "label": "한국 인기 TOP 20",
+        "code": "kr_ytm_songs",
+        "label": "한국 인기곡",
         "region": "KR",
-        "source": "youtube_chart",
-        "badge": "국내 실시간",
-        "description": "YouTube Data API 공식 한국 인기 음악 순위",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn6jXS_Tv_N9B8Z0HTRVJE0m",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 한국 인기곡 순위 (Top Songs South Korea)",
     },
     {
-        "code": "us_top_songs",
-        "label": "미국 Top Songs",
+        "code": "global_ytm_songs",
+        "label": "글로벌 인기곡",
+        "region": "GLOBAL",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 전 세계 글로벌 인기곡 순위 (Top Songs Global)",
+    },
+    {
+        "code": "kr_ytm_mv",
+        "label": "한국 일간 인기 MV",
+        "region": "KR",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn6Q7vxp4-2ETPMtSuAPuZ8Y",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 한국 일간 인기 뮤직비디오 순위",
+    },
+    {
+        "code": "kr_ytm_shorts",
+        "label": "한국 쇼츠 인기곡",
+        "region": "KR",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn4oJ3H-ggbThNvEuMVN9whP",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 한국 쇼츠 일간 인기곡 순위",
+    },
+    {
+        "code": "us_ytm_songs",
+        "label": "미국 인기곡",
         "region": "US",
-        "source": "itunes_rss",
-        "badge": "미국 공식",
-        "description": "Apple iTunes 미국 공식 인기 음원 순위",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 미국 인기곡 순위 (Top Songs United States)",
     },
     {
-        "code": "us_popular_mv",
-        "label": "미국 인기 MV·음원",
-        "region": "US",
-        "source": "youtube_chart",
-        "badge": "미국 실시간",
-        "description": "YouTube Data API 공식 미국 인기 음악 순위",
-    },
-    {
-        "code": "gb_top_songs",
-        "label": "영국 Top Songs",
+        "code": "gb_ytm_songs",
+        "label": "영국 인기곡",
         "region": "GB",
-        "source": "itunes_rss",
-        "badge": "영국 공식",
-        "description": "Apple iTunes 영국 공식 인기 음원 순위",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn6_f5P3MnzXg9l3GDfnSlXa",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 영국 인기곡 순위 (Top Songs United Kingdom)",
     },
     {
-        "code": "jp_top_songs",
-        "label": "일본 Top Songs",
+        "code": "jp_ytm_songs",
+        "label": "일본 인기곡",
         "region": "JP",
-        "source": "itunes_rss",
-        "badge": "일본 공식",
-        "description": "Apple iTunes 일본 공식 인기 음원 순위",
+        "source": "ytm_playlist",
+        "playlist_id": "PL4fGSI1pDJn4-UIb6RKHdxam-oAUULIGB",
+        "badge": "YouTube Music",
+        "description": "YouTube Music 공식 일본 인기곡 순위 (Top Songs Japan)",
     },
     {
         "code": "movie_ost",
         "label": "인기 영화 공식 OST",
         "region": "GLOBAL",
         "source": "movie_ost",
+        "playlist_id": None,
         "badge": "영화 OST",
         "description": "인기·개봉예정 영화 공식 사운드트랙 순위",
     },
@@ -130,20 +162,251 @@ MUSIC_CHARTS = [
 
 MUSIC_CHART_MAP = {c["code"]: c for c in MUSIC_CHARTS}
 
+LEGACY_CHART_ALIASES = {
+    "kr_popular": "kr_ytm_songs",
+    "us_top_songs": "us_ytm_songs",
+    "us_popular_mv": "us_ytm_songs",
+    "gb_top_songs": "gb_ytm_songs",
+    "jp_top_songs": "jp_ytm_songs",
+}
+
+# Wikipedia 토픽 · Deezer · MusicBrainz 세부 장르 -> 한글 표준 세부 장르 매핑
+SUBGENRE_TOKEN_MAP = (
+    (("hip_hop", "hip hop", "hip-hop", "rap", "trap", "k-hip-hop", "boom bap"), "힙합/랩"),
+    (("rhythm_and_blues", "r&b", "contemporary r&b", "neo soul", "neo-soul"), "R&B"),
+    (("soul_music", "soul"), "소울"),
+    (("korean ballad", "k-ballad", "ballad"), "발라드"),
+    (("singer-songwriter", "singer_songwriter"), "싱어송라이터"),
+    (("dance-pop", "dance pop", "dance_music", "dance"), "댄스 팝"),
+    (("electronic_music", "electronic", "electropop", "synth-pop", "synthpop", "edm", "house", "techno"), "일렉트로닉"),
+    (("independent_music", "indie", "alternative", "shoegaze", "dream pop"), "인디/얼터너티브"),
+    (("heavy_metal", "metal"), "메탈"),
+    (("punk_rock", "punk"), "펑크"),
+    (("rock_music", "pop_rock", "pop rock", "hard rock", "rock", "band"), "록/밴드"),
+    (("jazz", "bossa nova"), "재즈"),
+    (("classical_music", "classical", "orchestra"), "클래식"),
+    (("folk_music", "folk", "acoustic"), "포크/어쿠스틱"),
+    (("country_music", "country"), "컨트리"),
+    (("latin_music", "latin", "reggaeton"), "라틴"),
+    (("reggae", "ska"), "레게"),
+    (("blues", "funk"), "블루스/펑크"),
+    (("Christian_music", "christian", "gospel"), "가스펠/CCM"),
+    (("soundtrack", "film score", "original score"), "사운드트랙"),
+    (("pop_music", "synth", "pop"), "팝"),
+)
+
+_EQUIVALENT_GENRE_PAIRS = {
+    "pop": "팝",
+    "팝": "팝",
+    "hip-hop/rap": "힙합/랩",
+    "hip hop/rap": "힙합/랩",
+    "힙합/랩": "힙합/랩",
+    "r&b/soul": "R&B",
+    "r&b": "R&B",
+    "electronic": "일렉트로닉",
+    "일렉트로닉": "일렉트로닉",
+    "dance": "댄스 팝",
+    "댄스 팝": "댄스 팝",
+    "alternative": "인디/얼터너티브",
+    "인디/얼터너티브": "인디/얼터너티브",
+    "rock": "록/밴드",
+    "록/밴드": "록/밴드",
+    "jazz": "재즈",
+    "재즈": "재즈",
+    "classical": "클래식",
+    "클래식": "클래식",
+    "country": "컨트리",
+    "컨트리": "컨트리",
+    "latin": "라틴",
+    "라틴": "라틴",
+    "reggae": "레게",
+    "레게": "레게",
+    "soundtrack": "사운드트랙",
+    "사운드트랙": "사운드트랙",
+}
+
+_IGNORED_GENERIC_GENRES = {
+    "music",
+    "music_of_asia",
+    "asian music",
+    "music_of_latin_america",
+    "world",
+    "k-pop",
+    "kpop",
+    "j-pop",
+    "jpop",
+    "performing_arts",
+    "entertainment",
+}
+
 _NOISE_BRACKET_RE = re.compile(
-    r"(\[[^\]]*(?:mv|m/v|official|audio|video|lyric|lyrics|teaser|ost|live|4k|hd|가사|공식|뮤직비디오)[^\]]*\]"
-    r"|\([^\)]*(?:mv|m/v|official|audio|video|lyric|lyrics|visualizer|teaser|live|4k|hd|가사|공식|뮤직비디오)[^\)]*\))",
+    r"(\[[^\]]*(?:mv|m/v|official|audio|video|lyric|lyrics|teaser|ost|live|4k|hd|가사|공식|뮤직비디오|performance|visualizer)[^\]]*\]"
+    r"|\([^\)]*(?:mv|m/v|official|audio|video|lyric|lyrics|visualizer|teaser|live|4k|hd|가사|공식|뮤직비디오|performance)[^\)]*\))",
     re.IGNORECASE,
 )
 _TRAILING_NOISE_RE = re.compile(
-    r"\s*(?:\||｜|/|-)?\s*(?:official\s+(?:music\s+)?video|official\s+mv|official\s+audio|m/v|mv|lyric\s+video|visualizer)\s*$",
+    r"\s*(?:\||｜|/|-)?\s*(?:official\s+(?:music\s+)?video|official\s+mv|official\s+audio|visual\s+artwork|m/v|mv|lyric\s+video|visualizer|film)\s*$",
     re.IGNORECASE,
 )
 _CHANNEL_SUFFIX_RE = re.compile(
-    r"\s*(?:-\s*topic|official|vevo|entertainment|music|records|labels?)\s*$",
+    r"\s*(?:-\s*topic|official|vevo|entertainment|music|records|labels?|world|tv)\s*$",
     re.IGNORECASE,
 )
 _QUOTE_WRAP_RE = re.compile(r"^['\"‘’“”『「](.+?)['\"‘’“”』」]$")
+_ISO_DUR_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", re.IGNORECASE)
+
+
+def parse_iso8601_duration_ms(iso_str):
+    s = str(iso_str or "").strip()
+    m = _ISO_DUR_RE.match(s)
+    if not m:
+        return None
+    hrs = int(m.group(1) or 0)
+    mins = int(m.group(2) or 0)
+    secs = int(m.group(3) or 0)
+    total_sec = hrs * 3600 + mins * 60 + secs
+    return total_sec * 1000 if total_sec > 0 else None
+
+
+def map_raw_tags_to_ko_subgenres(raw_tags):
+    """외부 API의 영문 장르/토픽 문자열 목록을 한국어 표준 세부 장르 리스트로 변환합니다."""
+    mapped = []
+    for raw in (raw_tags or []):
+        token = str(raw or "").strip()
+        if not token:
+            continue
+        if "/wiki/" in token:
+            token = token.split("/wiki/")[-1]
+        lower = token.lower().strip()
+        if lower in _IGNORED_GENERIC_GENRES:
+            continue
+        for keywords, ko_label in SUBGENRE_TOKEN_MAP:
+            if any(kw.lower() in lower for kw in keywords):
+                if ko_label not in mapped:
+                    mapped.append(ko_label)
+                break
+    # 구체적인 세부 장르가 이미 있으면 범용 '팝'은 뒤로 배치하고 최대 3개까지 유지
+    if len(mapped) > 1 and "팝" in mapped:
+        mapped = [x for x in mapped if x != "팝"] + ["팝"]
+    return mapped[:3]
+
+
+def parse_subgenres_field(row_or_val):
+    if isinstance(row_or_val, dict):
+        val = row_or_val.get("subgenres")
+        if val is None:
+            val = row_or_val.get("subgenres_json")
+    else:
+        val = row_or_val
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str) and val.strip().startswith("["):
+        try:
+            arr = json.loads(val)
+            if isinstance(arr, list):
+                return [str(x).strip() for x in arr if str(x).strip()]
+        except ValueError:
+            pass
+    return []
+
+
+def build_genre_display(primary_genre, subgenres):
+    """상위 장르(예: K-Pop)와 세부 장르(예: 힙합/랩, 일렉트로닉)를 중복 없이 함께 표기합니다."""
+    g = (primary_genre or "").strip()
+    subs = parse_subgenres_field(subgenres)
+
+    if not g or g.lower() in ("music", "k-pop / music"):
+        if subs:
+            return " · ".join(subs)
+        return "Music"
+
+    g_canon = _EQUIVALENT_GENRE_PAIRS.get(g.lower(), g.lower())
+    filtered_subs = []
+    for s in subs:
+        s_canon = _EQUIVALENT_GENRE_PAIRS.get(s.lower(), s.lower())
+        if s_canon != g_canon and s not in filtered_subs:
+            filtered_subs.append(s)
+
+    if not filtered_subs:
+        return g
+    return " · ".join([g] + filtered_subs)
+
+
+def lookup_deezer_subgenres(title, artist_name=""):
+    """공식 Deezer 공개 REST API로 앨범의 실제 세부 음악 장르(힙합/랩, 댄스, 록 등)를 보조 조회합니다."""
+    clean_title = (title or "").strip()
+    clean_artist = (artist_name or "").strip()
+    if not clean_title:
+        return []
+    q = f"{clean_artist} {clean_title}".strip() if clean_artist else clean_title
+    try:
+        r = requests.get(DEEZER_SEARCH_URL, params={"q": q, "limit": 1}, timeout=3.5)
+        if r.status_code != 200:
+            return []
+        data = r.json().get("data") or []
+        if not data:
+            return []
+        alb_id = data[0].get("album", {}).get("id")
+        if not alb_id:
+            return []
+        ra = requests.get(DEEZER_ALBUM_URL_TEMPLATE.format(album_id=alb_id), timeout=3.5)
+        if ra.status_code != 200:
+            return []
+        raw_names = [g.get("name") for g in (ra.json().get("genres", {}).get("data") or []) if g.get("name")]
+        return map_raw_tags_to_ko_subgenres(raw_names)
+    except requests.exceptions.RequestException:
+        return []
+
+
+def lookup_musicbrainz_artist_subgenres(artist_name):
+    """공식 MusicBrainz API로 아티스트의 세부 장르(발라드, 싱어송라이터, 댄스 팝, R&B 등)를 캐시 조회합니다."""
+    clean_artist = (artist_name or "").strip()
+    if not clean_artist or clean_artist.lower() in ("unknown artist", "various artists"):
+        return []
+    primary_artist = re.split(r"\s*(?:&|,|feat\.?|ft\.?|×|x)\s*", clean_artist, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    cache_key = primary_artist.lower()
+    if cache_key in _ARTIST_SUBGENRE_CACHE:
+        return _ARTIST_SUBGENRE_CACHE[cache_key]
+
+    headers = {"User-Agent": "MovieRecommendationsApp/1.0 (https://jackfink.github.io/Movie-recommendations/)"}
+    try:
+        r = requests.get(
+            MUSICBRAINZ_ARTIST_URL,
+            params={"query": f'artist:"{primary_artist}"', "fmt": "json", "limit": 1},
+            headers=headers,
+            timeout=3.5,
+        )
+        if r.status_code != 200:
+            return []
+        artists = r.json().get("artists") or []
+        if not artists:
+            _ARTIST_SUBGENRE_CACHE[cache_key] = []
+            return []
+        tags = [t.get("name") for t in (artists[0].get("tags") or []) if t.get("name")]
+        subs = map_raw_tags_to_ko_subgenres(tags)
+        _ARTIST_SUBGENRE_CACHE[cache_key] = subs
+        return subs
+    except requests.exceptions.RequestException:
+        return []
+
+
+def enrich_subgenres_for_track(primary_genre, title, artist_name, yt_topics=None, use_musicbrainz=False):
+    subs = map_raw_tags_to_ko_subgenres(yt_topics or [])
+    non_pop_subs = [s for s in subs if s != "팝"]
+    if not non_pop_subs and (not primary_genre or primary_genre.lower() in ("k-pop", "music", "pop", "j-pop")):
+        dz = lookup_deezer_subgenres(title, artist_name)
+        for s in dz:
+            if s not in subs:
+                subs.insert(0, s)
+        non_pop_subs = [s for s in subs if s != "팝"]
+        if use_musicbrainz and not non_pop_subs:
+            mb = lookup_musicbrainz_artist_subgenres(artist_name)
+            for s in mb:
+                if s not in subs:
+                    subs.insert(0, s)
+    if len(subs) > 1 and "팝" in subs:
+        subs = [x for x in subs if x != "팝"] + ["팝"]
+    return subs[:3]
 
 
 def build_platform_links(title, artist_name=""):
@@ -187,7 +450,7 @@ def parse_video_music_title(raw_title, channel_title=""):
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_·|/")
 
     # 패턴 1: 가수 '곡명' 또는 가수 "곡명"
-    quoted_match = re.match(r"^(.{1,40}?)\s+['\"‘“『「]([^'\"’”』」]{1,80})['\"’”』」](.*)$", cleaned)
+    quoted_match = re.match(r"^(.{1,45}?)\s+['\"‘“『「]([^'\"’”』」]{1,85})['\"’”』」](.*)$", cleaned)
     if quoted_match:
         cand_artist = quoted_match.group(1).strip(" -_·|")
         cand_title = quoted_match.group(2).strip()
@@ -256,7 +519,7 @@ def _normalize_token(text):
     return re.sub(r"[^0-9a-z가-힣]+", "", str(text or "").lower())
 
 
-def lookup_itunes_song_metadata(title, artist_name="", country="US"):
+def lookup_itunes_song_metadata(title, artist_name="", country="US", record_metric=True):
     """공식 Apple iTunes Search API로 곡의 정식 앨범명·가수·발매연도·장르·앨범아트를 조회합니다."""
     clean_title = (title or "").strip()
     clean_artist = (artist_name or "").strip()
@@ -276,8 +539,9 @@ def lookup_itunes_song_metadata(title, artist_name="", country="US"):
         "limit": 3,
     }
     try:
-        db.record_api_metric("music", hit=False)
-        resp = requests.get(ITUNES_SEARCH_URL, params=params, timeout=5)
+        if record_metric:
+            db.record_api_metric("music", hit=False)
+        resp = requests.get(ITUNES_SEARCH_URL, params=params, timeout=4.5)
         if resp.status_code != 200:
             return None
         results = resp.json().get("results") or []
@@ -343,217 +607,260 @@ def _build_track_key(itunes_track_id=None, youtube_video_id=None, title="", arti
     return f"track_{digest}"
 
 
-def fetch_itunes_top_songs_chart(country="US", limit=20):
-    """공식 Apple iTunes 국가별 Top Songs RSS JSON 차트를 수집하고 정규화 트랙 목록을 반환합니다."""
-    cc = (country or "US").lower()
-    url = ITUNES_RSS_URL_TEMPLATE.format(country=cc, limit=max(1, min(int(limit), 50)))
-    try:
-        db.record_api_metric("music", hit=False)
-        resp = requests.get(url, timeout=REQUEST_TIMEOUT)
-        resp.raise_for_status()
-        entries = resp.json().get("feed", {}).get("entry") or []
-    except requests.exceptions.RequestException as exc:
-        logger.warning("iTunes Top Songs 조회 오류 (country=%s, err=%s)", country, exc)
-        return []
-
-    if isinstance(entries, dict):
-        entries = [entries]
-
-    tracks = []
-    for entry in entries[:limit]:
-        it_id = str(entry.get("id", {}).get("attributes", {}).get("im:id") or "").strip()
-        title = (entry.get("im:name", {}).get("label") or "").strip()
-        artist = (entry.get("im:artist", {}).get("label") or "Unknown Artist").strip()
-        coll_obj = entry.get("im:collection") or {}
-        album = (coll_obj.get("im:name", {}).get("label") or "").strip() or None
-        coll_href = (coll_obj.get("link", {}).get("attributes", {}).get("href") or "").strip()
-        coll_match = re.search(r"(?:/id|/album/[^/]+/)(\d+)", coll_href)
-        coll_id = coll_match.group(1) if coll_match else None
-        rel_raw = (entry.get("im:releaseDate", {}).get("label") or "").strip()
-        rel_date = rel_raw[:10] if len(rel_raw) >= 10 else None
-        rel_year = _extract_year(rel_raw)
-        genre = (entry.get("category", {}).get("attributes", {}).get("label") or "").strip() or None
-
-        images = entry.get("im:image") or []
-        raw_img = images[-1].get("label") if images and isinstance(images, list) else ""
-        artwork_url = _upgrade_itunes_artwork(raw_img)
-
-        preview_url = None
-        duration_ms = None
-        links = entry.get("link") or []
-        if isinstance(links, dict):
-            links = [links]
-        for lk in links:
-            attrs = lk.get("attributes") or {}
-            if attrs.get("im:assetType") == "preview" or str(attrs.get("type") or "").startswith("audio/"):
-                preview_url = (attrs.get("href") or "").strip() or None
-                dur_el = lk.get("im:duration", {}).get("label")
-                if dur_el and str(dur_el).isdigit():
-                    duration_ms = int(dur_el)
-                break
-
-        if not title:
-            continue
-
-        existing = db.find_existing_music_track(itunes_track_id=it_id, title=title, artist_name=artist)
-        tkey = existing["track_key"] if existing else _build_track_key(itunes_track_id=it_id, title=title, artist_name=artist)
-        tracks.append(
-            {
-                "track_key": tkey,
-                "title": title,
-                "artist_name": artist,
-                "album_name": album or f"{title} - Single",
-                "album_key": (f"itunes_alb_{coll_id}" if coll_id else (existing.get("album_key") if existing else None)),
-                "itunes_collection_id": coll_id or (existing.get("itunes_collection_id") if existing else None),
-                "track_number": existing.get("track_number") if existing else None,
-                "disc_number": existing.get("disc_number") if existing else None,
-                "release_year": rel_year,
-                "release_date": rel_date,
-                "genre": genre,
-                "duration_ms": duration_ms,
-                "itunes_track_id": it_id or None,
-                "youtube_video_id": existing.get("youtube_video_id") if existing else None,
-                "movie_id": existing.get("movie_id") if existing else None,
-                "artwork_remote_url": artwork_url or None,
-                "artwork_filename": f"it_{it_id}.jpg" if it_id and artwork_url else None,
-                "preview_url": preview_url,
-                "source_provider": f"itunes_{cc}",
-                "metadata_enriched": 1,
-            }
-        )
-    return tracks
-
-
-def fetch_youtube_popular_music_chart(region_code="KR", limit=20, enrich_metadata=True):
-    """YouTube Data API v3 공식 인기 음악 차트(videoCategoryId=10)를 수집하고 앨범·가수·연도를 보강합니다."""
+def _batch_fetch_youtube_video_details(video_ids):
+    """YouTube Data API v3 videos.list(part=contentDetails,topicDetails)를 50곡 단위 일괄 조회(1유닛/50곡)합니다."""
     yt_key = get_youtube_api_key()
-    if not yt_key or not is_youtube_quota_available():
-        return []
-
+    if not yt_key or not video_ids or not is_youtube_quota_available():
+        return {}
+    out = {}
+    unique_ids = [v for v in dict.fromkeys(video_ids) if v]
     endpoint = f"{YOUTUBE_BASE_URL}/videos"
-    params = {
-        "key": yt_key,
-        "part": "snippet",
-        "chart": "mostPopular",
-        "videoCategoryId": "10",
-        "regionCode": (region_code or "KR").upper(),
-        "maxResults": max(1, min(int(limit), 50)),
-    }
-    try:
-        db.record_api_metric("youtube", hit=False)
-        resp = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
-        resp.raise_for_status()
-        items = resp.json().get("items") or []
-    except requests.exceptions.RequestException as exc:
-        logger.warning("YouTube 인기 음악 차트 조회 오류 (region=%s, err=%s)", region_code, exc)
+    for i in range(0, len(unique_ids), 50):
+        chunk = unique_ids[i : i + 50]
+        params = {
+            "key": yt_key,
+            "part": "contentDetails,topicDetails",
+            "id": ",".join(chunk),
+        }
+        try:
+            db.record_api_metric("youtube", hit=False)
+            r = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+            if r.status_code != 200:
+                continue
+            for item in r.json().get("items") or []:
+                vid = item.get("id")
+                if vid:
+                    out[vid] = {
+                        "duration_ms": parse_iso8601_duration_ms(item.get("contentDetails", {}).get("duration")),
+                        "topics": item.get("topicDetails", {}).get("topicCategories") or [],
+                    }
+        except requests.exceptions.RequestException:
+            continue
+    return out
+
+
+def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None, enrich_metadata=True):
+    """Google 공식 YouTube Music Global Charts 재생목록의 전체 곡(유동 곡수)과 세부 장르·앨범 정보를 수집합니다."""
+    yt_key = get_youtube_api_key()
+    if not yt_key or not playlist_id or not is_youtube_quota_available():
         return []
 
-    tracks = []
-    search_country = "JP" if str(region_code).upper() == "JP" else "US"
-    for item in items[:limit]:
-        vid = str(item.get("id") or "").strip()
-        snippet = item.get("snippet") or {}
-        raw_title = snippet.get("title") or ""
-        channel_title = snippet.get("channelTitle") or ""
-        published_at = str(snippet.get("publishedAt") or "").strip()
-        pub_date = published_at[:10] if len(published_at) >= 10 else None
-        pub_year = _extract_year(published_at)
+    max_cap = int(limit) if (limit is not None and int(limit) > 0) else 200
+    raw_items = []
+    page_token = None
+    endpoint = f"{YOUTUBE_BASE_URL}/playlistItems"
 
-        if not vid or not raw_title:
+    while len(raw_items) < max_cap:
+        batch_size = min(50, max_cap - len(raw_items))
+        params = {
+            "key": yt_key,
+            "part": "snippet",
+            "playlistId": playlist_id,
+            "maxResults": batch_size,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        try:
+            db.record_api_metric("youtube", hit=False)
+            resp = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+            resp.raise_for_status()
+            payload = resp.json()
+        except requests.exceptions.RequestException as exc:
+            logger.warning("YouTube Music 공식 차트 조회 오류 (playlist=%s, err=%s)", playlist_id, exc)
+            break
+
+        page_items = payload.get("items") or []
+        raw_items.extend(page_items)
+        page_token = payload.get("nextPageToken")
+        if not page_token or not page_items:
+            break
+
+    if not raw_items:
+        return []
+
+    parsed_candidates = []
+    video_ids = []
+    for item in raw_items:
+        sn = item.get("snippet") or {}
+        vid = str(sn.get("resourceId", {}).get("videoId") or "").strip()
+        raw_title = (sn.get("title") or "").strip()
+        if not vid or not raw_title or raw_title.lower() in ("deleted video", "private video"):
             continue
-
-        existing = db.find_existing_music_track(youtube_video_id=vid)
-        if existing and existing.get("metadata_enriched"):
-            db.record_api_metric("music", hit=True)
-            tracks.append(existing)
-            continue
-
-        parsed_artist, parsed_title = parse_video_music_title(raw_title, channel_title=channel_title)
-        enriched = (
-            lookup_itunes_song_metadata(parsed_title, artist_name=parsed_artist, country=search_country)
-            if enrich_metadata
-            else None
-        )
-
-        thumbs = snippet.get("thumbnails") or {}
+        owner_ch = (sn.get("videoOwnerChannelTitle") or sn.get("channelTitle") or "").strip()
+        published_at = str(sn.get("publishedAt") or "").strip()
+        thumbs = sn.get("thumbnails") or {}
         yt_thumb = (
             thumbs.get("high", {}).get("url")
             or thumbs.get("medium", {}).get("url")
             or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
         )
+        video_ids.append(vid)
+        parsed_candidates.append(
+            {
+                "vid": vid,
+                "raw_title": raw_title,
+                "owner_ch": owner_ch,
+                "is_topic": owner_ch.lower().endswith("- topic"),
+                "pub_date": published_at[:10] if len(published_at) >= 10 else None,
+                "pub_year": _extract_year(published_at),
+                "yt_thumb": yt_thumb,
+            }
+        )
 
-        if enriched:
+    yt_details_map = _batch_fetch_youtube_video_details(video_ids)
+    search_country = "JP" if str(region_code).upper() == "JP" else "US"
+
+    # 1단계: 기존 DB 보유 여부 확인 (메인 스레드)
+    existing_by_vid = {}
+    to_enrich_indices = []
+    for idx, cand in enumerate(parsed_candidates):
+        vid = cand["vid"]
+        existing = db.find_existing_music_track(youtube_video_id=vid)
+        existing_subs = parse_subgenres_field(existing) if existing else []
+        yt_topics = yt_details_map.get(vid, {}).get("topics") or []
+        cand["topic_subgenres"] = map_raw_tags_to_ko_subgenres(yt_topics)
+        cand["yt_duration_ms"] = yt_details_map.get(vid, {}).get("duration_ms")
+        cand["parsed_artist"], cand["parsed_title"] = parse_video_music_title(cand["raw_title"], channel_title=cand["owner_ch"])
+
+        if existing and existing.get("metadata_enriched"):
+            if not existing_subs and cand["topic_subgenres"]:
+                existing["subgenres"] = cand["topic_subgenres"]
+            if not existing.get("duration_ms") and cand["yt_duration_ms"]:
+                existing["duration_ms"] = cand["yt_duration_ms"]
+            if cand["is_topic"] and not existing.get("audio_youtube_id"):
+                existing["audio_youtube_id"] = vid
+            existing_by_vid[vid] = existing
+        else:
+            if existing:
+                existing_by_vid[vid] = existing
+            if enrich_metadata:
+                to_enrich_indices.append(idx)
+
+    # 2단계: 신규 곡 병렬 메타데이터(iTunes 앨범 + Deezer 세부장르) 보강 (DB 커넥션 미사용 순수 HTTP 병렬화)
+    enriched_results = {}
+    if to_enrich_indices:
+        def _worker(c_idx):
+            c = parsed_candidates[c_idx]
+            it_meta = lookup_itunes_song_metadata(
+                c["parsed_title"],
+                artist_name=c["parsed_artist"],
+                country=search_country,
+                record_metric=False,
+            )
+            prim_genre = (it_meta or {}).get("genre") or ("K-Pop" if str(region_code).upper() == "KR" else "Music")
+            t_name = (it_meta or {}).get("title") or c["parsed_title"]
+            a_name = (it_meta or {}).get("artist_name") or c["parsed_artist"]
+            subs = list(c["topic_subgenres"])
+            non_pop = [s for s in subs if s != "팝"]
+            if not non_pop and prim_genre.lower() in ("k-pop", "music", "pop", "j-pop"):
+                for ds in lookup_deezer_subgenres(t_name, a_name):
+                    if ds not in subs:
+                        subs.insert(0, ds)
+            if len(subs) > 1 and "팝" in subs:
+                subs = [x for x in subs if x != "팝"] + ["팝"]
+            return c_idx, it_meta, subs[:3]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for c_idx, it_meta, subs in pool.map(_worker, to_enrich_indices):
+                enriched_results[c_idx] = (it_meta, subs)
+
+    # 3단계: 정규화 트랙 조합 (메인 스레드)
+    tracks = []
+    prov_tag = f"ytmusic_{str(region_code).lower()}"
+    for idx, cand in enumerate(parsed_candidates):
+        vid = cand["vid"]
+        existing = existing_by_vid.get(vid)
+        if existing and existing.get("metadata_enriched") and idx not in enriched_results:
+            db.record_api_metric("music", hit=True)
+            tracks.append(existing)
+            continue
+
+        it_meta, subs = enriched_results.get(idx, (None, cand["topic_subgenres"]))
+        audio_vid = vid if cand["is_topic"] else (existing.get("audio_youtube_id") if existing else None)
+
+        if it_meta:
             matched_existing = db.find_existing_music_track(
-                itunes_track_id=enriched.get("itunes_track_id"),
+                itunes_track_id=it_meta.get("itunes_track_id"),
                 youtube_video_id=vid,
             )
             tkey = (
                 matched_existing["track_key"]
                 if matched_existing
                 else _build_track_key(
-                    itunes_track_id=enriched.get("itunes_track_id"),
+                    itunes_track_id=it_meta.get("itunes_track_id"),
                     youtube_video_id=vid,
-                    title=enriched["title"],
-                    artist_name=enriched["artist_name"],
+                    title=it_meta["title"],
+                    artist_name=it_meta["artist_name"],
                 )
             )
+            merged_subs = subs or (parse_subgenres_field(matched_existing) if matched_existing else [])
             tracks.append(
                 {
                     "track_key": tkey,
-                    "title": enriched["title"],
-                    "artist_name": enriched["artist_name"],
-                    "album_name": enriched.get("album_name") or f"{enriched['title']} - Single",
-                    "album_key": enriched.get("album_key"),
-                    "itunes_collection_id": enriched.get("itunes_collection_id"),
-                    "track_number": enriched.get("track_number"),
-                    "disc_number": enriched.get("disc_number"),
-                    "release_year": enriched.get("release_year") or pub_year,
-                    "release_date": enriched.get("release_date") or pub_date,
-                    "genre": enriched.get("genre") or "Music",
-                    "duration_ms": enriched.get("duration_ms"),
-                    "itunes_track_id": enriched.get("itunes_track_id"),
+                    "title": it_meta["title"],
+                    "artist_name": it_meta["artist_name"],
+                    "album_name": it_meta.get("album_name") or f"{it_meta['title']} - Single",
+                    "album_key": it_meta.get("album_key"),
+                    "itunes_collection_id": it_meta.get("itunes_collection_id"),
+                    "track_number": it_meta.get("track_number"),
+                    "disc_number": it_meta.get("disc_number"),
+                    "release_year": it_meta.get("release_year") or cand["pub_year"],
+                    "release_date": it_meta.get("release_date") or cand["pub_date"],
+                    "genre": it_meta.get("genre") or "Music",
+                    "subgenres": merged_subs,
+                    "duration_ms": it_meta.get("duration_ms") or cand["yt_duration_ms"],
+                    "itunes_track_id": it_meta.get("itunes_track_id"),
                     "youtube_video_id": vid,
+                    "audio_youtube_id": audio_vid or (matched_existing.get("audio_youtube_id") if matched_existing else None),
                     "movie_id": matched_existing.get("movie_id") if matched_existing else None,
-                    "artwork_remote_url": enriched.get("artwork_remote_url") or yt_thumb,
-                    "artwork_filename": enriched.get("artwork_filename") or f"yt_{vid}.jpg",
-                    "preview_url": enriched.get("preview_url"),
-                    "source_provider": f"youtube_{str(region_code).lower()}",
+                    "artwork_remote_url": it_meta.get("artwork_remote_url") or cand["yt_thumb"],
+                    "artwork_filename": it_meta.get("artwork_filename") or f"yt_{vid}.jpg",
+                    "preview_url": it_meta.get("preview_url"),
+                    "source_provider": prov_tag,
                     "metadata_enriched": 1,
                 }
             )
         else:
-            tkey = existing["track_key"] if existing else _build_track_key(youtube_video_id=vid, title=parsed_title, artist_name=parsed_artist)
+            tkey = existing["track_key"] if existing else _build_track_key(
+                youtube_video_id=vid,
+                title=cand["parsed_title"],
+                artist_name=cand["parsed_artist"],
+            )
+            default_genre = "K-Pop" if str(region_code).upper() == "KR" else "Music"
             tracks.append(
                 {
                     "track_key": tkey,
-                    "title": parsed_title,
-                    "artist_name": parsed_artist,
-                    "album_name": f"{parsed_title} (Single / MV)",
-                    "release_year": pub_year,
-                    "release_date": pub_date,
-                    "genre": "K-Pop / Music" if str(region_code).upper() == "KR" else "Music",
-                    "duration_ms": None,
+                    "title": cand["parsed_title"],
+                    "artist_name": cand["parsed_artist"],
+                    "album_name": f"{cand['parsed_title']} - Single",
+                    "release_year": cand["pub_year"],
+                    "release_date": cand["pub_date"],
+                    "genre": default_genre if subs else ("Music" if str(region_code).upper() != "KR" else "K-Pop"),
+                    "subgenres": subs,
+                    "duration_ms": cand["yt_duration_ms"],
                     "itunes_track_id": None,
                     "youtube_video_id": vid,
+                    "audio_youtube_id": audio_vid,
                     "movie_id": None,
-                    "artwork_remote_url": yt_thumb,
+                    "artwork_remote_url": cand["yt_thumb"],
                     "artwork_filename": f"yt_{vid}.jpg",
                     "preview_url": None,
-                    "source_provider": f"youtube_{str(region_code).lower()}",
+                    "source_provider": prov_tag,
                     "metadata_enriched": 1 if enrich_metadata else 0,
                 }
             )
     return tracks
 
 
-def build_movie_ost_chart(limit=20, allow_youtube_lookup=True, enrich_metadata=True):
-    """DB에 저장된 인기·개봉예정 영화의 공식 OST를 기반으로 영화 OST 차트와 음원 메타데이터를 구축합니다."""
-    seed_movies = db.fetch_ost_seed_movies(limit=max(limit + 8, 25))
+def build_movie_ost_chart(limit=None, allow_youtube_lookup=True, enrich_metadata=True):
+    """DB에 저장된 인기·개봉예정 영화의 공식 OST를 기반으로 유동 곡수 영화 OST 차트를 구축합니다."""
+    fetch_cap = int(limit) if (limit is not None and int(limit) > 0) else 40
+    seed_movies = db.fetch_ost_seed_movies(limit=max(fetch_cap + 8, 30))
     tracks = []
     yt_lookups_done = 0
 
     for mv in seed_movies:
-        if len(tracks) >= limit:
+        if len(tracks) >= fetch_cap:
             break
         mid = mv["id"]
         m_title = (mv.get("title") or "").strip()
@@ -599,6 +906,11 @@ def build_movie_ost_chart(limit=20, allow_youtube_lookup=True, enrich_metadata=T
                 title=enriched["title"],
                 artist_name=enriched["artist_name"],
             )
+            subs = enrich_subgenres_for_track(
+                enriched.get("genre") or "Soundtrack",
+                enriched["title"],
+                enriched["artist_name"],
+            )
             tracks.append(
                 {
                     "track_key": tkey,
@@ -612,6 +924,7 @@ def build_movie_ost_chart(limit=20, allow_youtube_lookup=True, enrich_metadata=T
                     "release_year": enriched.get("release_year") or rel_year,
                     "release_date": enriched.get("release_date") or rel_date,
                     "genre": enriched.get("genre") or "Soundtrack",
+                    "subgenres": subs,
                     "duration_ms": enriched.get("duration_ms"),
                     "itunes_track_id": enriched.get("itunes_track_id"),
                     "youtube_video_id": ost_vid or None,
@@ -643,6 +956,7 @@ def build_movie_ost_chart(limit=20, allow_youtube_lookup=True, enrich_metadata=T
                     "release_year": rel_year,
                     "release_date": rel_date,
                     "genre": "Soundtrack",
+                    "subgenres": ["사운드트랙"],
                     "duration_ms": None,
                     "itunes_track_id": None,
                     "youtube_video_id": ost_vid or None,
@@ -674,13 +988,19 @@ def _is_chart_fresh(updated_at_iso, ttl_seconds=MUSIC_CHART_TTL_SECONDS):
 def serialize_music_track(row, rank_order=None):
     artwork_filename = row.get("artwork_filename")
     yt_id = (row.get("youtube_video_id") or "").strip() or None
+    audio_yt_id = (row.get("audio_youtube_id") or "").strip() or None
+    play_yt_id = audio_yt_id or yt_id
     artwork_cache_url = media_store.build_music_artwork_cache_url(artwork_filename)
-    if not artwork_cache_url and yt_id:
-        artwork_cache_url = media_store.build_yt_thumb_cache_url(yt_id)
+    if not artwork_cache_url and play_yt_id:
+        artwork_cache_url = media_store.build_yt_thumb_cache_url(play_yt_id)
 
     title = (row.get("title") or "").strip()
     artist = (row.get("artist_name") or "Unknown Artist").strip()
     dur_ms = row.get("duration_ms")
+    primary_genre = (row.get("genre") or "").strip() or "Music"
+    subgenres = parse_subgenres_field(row)
+    genre_display = build_genre_display(primary_genre, subgenres)
+
     return {
         "rank": rank_order if rank_order is not None else row.get("rank_order"),
         "track_key": row.get("track_key"),
@@ -693,12 +1013,21 @@ def serialize_music_track(row, rank_order=None):
         "disc_number": row.get("disc_number") or 1,
         "release_year": row.get("release_year"),
         "release_date": row.get("release_date"),
-        "genre": row.get("genre") or "Music",
+        "genre": primary_genre,
+        "subgenres": subgenres,
+        "genre_display": genre_display,
         "duration_ms": dur_ms,
         "duration_label": format_duration_ms(dur_ms),
         "itunes_track_id": row.get("itunes_track_id"),
         "youtube_video_id": yt_id,
-        "youtube_link": f"https://www.youtube.com/watch?v={yt_id}" if yt_id else None,
+        "audio_youtube_id": audio_yt_id,
+        "play_youtube_id": play_yt_id,
+        "youtube_link": f"https://www.youtube.com/watch?v={play_yt_id}" if play_yt_id else None,
+        "youtube_music_url": (
+            f"https://music.youtube.com/watch?v={play_yt_id}"
+            if play_yt_id
+            else f"https://music.youtube.com/search?q={quote(f'{artist} {title}'.strip())}"
+        ),
         "movie_id": row.get("movie_id"),
         "movie_title": row.get("movie_title"),
         "artwork_cache_url": artwork_cache_url,
@@ -709,17 +1038,33 @@ def serialize_music_track(row, rank_order=None):
     }
 
 
-def sync_music_chart(chart_code, limit=20, enrich_metadata=True):
+def resolve_chart_code(chart_code):
+    raw = (chart_code or "").strip()
+    if raw in MUSIC_CHART_MAP:
+        return raw
+    if raw in LEGACY_CHART_ALIASES:
+        # 레거시 코드에 이미 저장된 캐시가 있으면 호환 반환, 없으면 신규 YouTube Music 차트로 매핑
+        existing = db.fetch_music_chart(raw, limit=1)
+        if existing["items"] and _is_chart_fresh(existing["updated_at"]):
+            return raw
+        return LEGACY_CHART_ALIASES[raw]
+    return "kr_ytm_songs"
+
+
+def sync_music_chart(chart_code, limit=None, enrich_metadata=True):
     meta = MUSIC_CHART_MAP.get(chart_code)
     if not meta:
         return []
 
     source = meta["source"]
     region = meta["region"]
-    if source == "youtube_chart":
-        tracks = fetch_youtube_popular_music_chart(region_code=region, limit=limit, enrich_metadata=enrich_metadata)
-    elif source == "itunes_rss":
-        tracks = fetch_itunes_top_songs_chart(country=region, limit=limit)
+    if source == "ytm_playlist":
+        tracks = fetch_youtube_music_playlist_chart(
+            playlist_id=meta["playlist_id"],
+            region_code=region,
+            limit=limit,
+            enrich_metadata=enrich_metadata,
+        )
     elif source == "movie_ost":
         tracks = build_movie_ost_chart(limit=limit, allow_youtube_lookup=True, enrich_metadata=enrich_metadata)
     else:
@@ -728,15 +1073,24 @@ def sync_music_chart(chart_code, limit=20, enrich_metadata=True):
     if tracks:
         db.upsert_music_tracks(tracks)
         ordered_keys = list(dict.fromkeys(t["track_key"] for t in tracks if t.get("track_key")))
-        db.replace_music_chart_entries(chart_code, ordered_keys[:limit])
+        if limit is not None and int(limit) > 0:
+            ordered_keys = ordered_keys[: int(limit)]
+        db.replace_music_chart_entries(chart_code, ordered_keys)
     return tracks
 
 
-def get_or_sync_music_chart(chart_code, limit=20, force_refresh=False):
-    code = chart_code if chart_code in MUSIC_CHART_MAP else "kr_popular"
-    meta = MUSIC_CHART_MAP[code]
+def get_or_sync_music_chart(chart_code, limit=None, force_refresh=False):
+    resolved_code = resolve_chart_code(chart_code)
+    meta = MUSIC_CHART_MAP.get(resolved_code) or {
+        "code": resolved_code,
+        "label": resolved_code,
+        "region": "KR",
+        "source": "ytm_playlist",
+        "badge": "YouTube Music",
+        "description": "공식 음악 순위",
+    }
 
-    cached = db.fetch_music_chart(code, limit=limit)
+    cached = db.fetch_music_chart(resolved_code, limit=limit)
     if cached["items"] and not force_refresh and _is_chart_fresh(cached["updated_at"]):
         db.record_api_metric("music", hit=True)
         return {
@@ -746,8 +1100,9 @@ def get_or_sync_music_chart(chart_code, limit=20, force_refresh=False):
             "items": [serialize_music_track(r) for r in cached["items"]],
         }
 
-    sync_music_chart(code, limit=limit, enrich_metadata=True)
-    refreshed = db.fetch_music_chart(code, limit=limit)
+    if resolved_code in MUSIC_CHART_MAP:
+        sync_music_chart(resolved_code, limit=limit, enrich_metadata=True)
+    refreshed = db.fetch_music_chart(resolved_code, limit=limit)
     return {
         "chart": meta,
         "updated_at": refreshed["updated_at"],
@@ -756,52 +1111,134 @@ def get_or_sync_music_chart(chart_code, limit=20, force_refresh=False):
     }
 
 
-def resolve_track_youtube_video(track_key):
-    """iTunes 차트 곡 등 아직 YouTube 영상 ID가 없는 트랙을 클릭할 때 1회 공식 영상을 검색·영구 저장합니다."""
+def search_youtube_music_audio_track(artist_name, title):
+    """YouTube Music 공식 스튜디오 원음('[가수] - Topic' Art Track / Official Audio)을 최우선 검색합니다."""
+    yt_key = get_youtube_api_key()
+    if not yt_key or not is_youtube_quota_available():
+        return None
+
+    query = f"{artist_name} {title} Topic official audio".strip()
+    endpoint = f"{YOUTUBE_BASE_URL}/search"
+    params = {
+        "key": yt_key,
+        "q": query,
+        "part": "snippet",
+        "type": "video",
+        "maxResults": 5,
+        "videoEmbeddable": "true",
+    }
+    try:
+        db.record_api_metric("youtube", hit=False)
+        resp = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        if resp.status_code != 200:
+            return None
+        items = resp.json().get("items") or []
+    except requests.exceptions.RequestException:
+        return None
+
+    best_item = None
+    best_score = -999
+    norm_title = _normalize_token(title)
+    norm_artist = _normalize_token(artist_name)
+
+    for it in items:
+        vid = (it.get("id") or {}).get("videoId")
+        if not vid:
+            continue
+        sn = it.get("snippet") or {}
+        ch = (sn.get("channelTitle") or "").strip()
+        vtitle = html.unescape(sn.get("title") or "").strip()
+        l_ch = ch.lower()
+        l_vt = vtitle.lower()
+
+        score = 0
+        if l_ch.endswith("- topic") or " - topic" in l_ch:
+            score += 14
+        if "official audio" in l_vt or "(audio)" in l_vt or "[audio]" in l_vt:
+            score += 7
+        if norm_title and norm_title in _normalize_token(vtitle):
+            score += 4
+        if norm_artist and (norm_artist in _normalize_token(ch) or norm_artist in _normalize_token(vtitle)):
+            score += 4
+        if any(bad in l_vt for bad in ("teaser", "reaction", "cover", "karaoke", "1 hour", "sped up")):
+            score -= 12
+
+        if score > best_score:
+            best_score = score
+            best_item = {"id": vid, "title": vtitle, "is_topic": l_ch.endswith("- topic")}
+
+    return best_item
+
+
+def resolve_track_youtube_video(track_key, prefer_audio=True):
+    """유튜브 뮤직형 플레이어 구동용 스튜디오 원음(Art Track) 또는 공식 영상을 탐색·영구 저장합니다."""
     track = db.get_music_track(track_key)
     if not track:
         return None
 
-    existing_vid = (track.get("youtube_video_id") or "").strip()
-    if existing_vid:
+    existing_audio = (track.get("audio_youtube_id") or "").strip()
+    existing_mv = (track.get("youtube_video_id") or "").strip()
+    chosen_existing = (existing_audio or existing_mv) if prefer_audio else (existing_mv or existing_audio)
+
+    if chosen_existing:
         db.record_api_metric("youtube", hit=True)
         return {
             "track_key": track_key,
-            "youtube_video_id": existing_vid,
-            "youtube_link": f"https://www.youtube.com/watch?v={existing_vid}",
+            "youtube_video_id": chosen_existing,
+            "audio_youtube_id": existing_audio or None,
+            "mv_youtube_id": existing_mv or None,
+            "youtube_link": f"https://www.youtube.com/watch?v={chosen_existing}",
+            "youtube_music_url": f"https://music.youtube.com/watch?v={chosen_existing}",
             "title": f"{track['artist_name']} - {track['title']}",
             "cached": True,
         }
 
-    query = f"{track['artist_name']} {track['title']} official audio MV"
-    found = search_youtube(query, max_results=1, official_only=False)
-    if found:
-        vid = found[0]["id"]
-        db.update_music_track_youtube_id(track_key, vid)
+    found_item = None
+    if prefer_audio:
+        found_item = search_youtube_music_audio_track(track["artist_name"], track["title"])
+    if not found_item:
+        fallback = search_youtube(
+            f"{track['artist_name']} {track['title']} official audio MV",
+            max_results=1,
+            official_only=False,
+        )
+        if fallback:
+            found_item = {"id": fallback[0]["id"], "title": fallback[0].get("title"), "is_topic": False}
+
+    if found_item:
+        vid = found_item["id"]
+        audio_id = vid if (prefer_audio or found_item.get("is_topic")) else None
+        db.update_music_track_youtube_id(track_key, vid, audio_youtube_id=audio_id)
         return {
             "track_key": track_key,
             "youtube_video_id": vid,
+            "audio_youtube_id": audio_id,
+            "mv_youtube_id": existing_mv or vid,
             "youtube_link": f"https://www.youtube.com/watch?v={vid}",
-            "title": found[0].get("title") or f"{track['artist_name']} - {track['title']}",
+            "youtube_music_url": f"https://music.youtube.com/watch?v={vid}",
+            "title": found_item.get("title") or f"{track['artist_name']} - {track['title']}",
             "cached": False,
         }
     return {
         "track_key": track_key,
         "youtube_video_id": None,
+        "audio_youtube_id": None,
+        "mv_youtube_id": None,
+        "youtube_music_url": f"https://music.youtube.com/search?q={quote(f'{track['artist_name']} {track['title']}')}",
         "preview_url": track.get("preview_url"),
         "title": f"{track['artist_name']} - {track['title']}",
         "cached": False,
     }
 
 
-def sync_all_music_charts(limit=20, prefetch_artworks=True):
+def sync_all_music_charts(limit=None, prefetch_artworks=True):
     total_synced = 0
     for chart in MUSIC_CHARTS:
         code = chart["code"]
         tracks = sync_music_chart(code, limit=limit, enrich_metadata=True)
         total_synced += len(tracks)
         if prefetch_artworks:
-            for t in tracks[:10]:
+            for t in tracks[:12]:
                 fname = t.get("artwork_filename")
                 rurl = t.get("artwork_remote_url")
                 if fname and rurl:
@@ -844,7 +1281,7 @@ def resolve_itunes_collection_id_by_track_id(itunes_track_id, preferred_country=
 
 
 def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", clicked_track=None):
-    """공식 Apple iTunes Lookup API(entity=song)로 앨범 마스터 정보와 1~N번 전체 수록곡 목록을 수집합니다."""
+    """공식 Apple iTunes Lookup API(entity=song)로 앨범 마스터 정보·세부 장르와 1~N번 전체 수록곡을 수집합니다."""
     cid = str(collection_id or "").strip()
     if not cid:
         return None, []
@@ -899,6 +1336,15 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
     art_300 = _upgrade_itunes_artwork(coll_raw.get("artworkUrl100") or first_t.get("artworkUrl100"), size=300)
     alb_art_file = f"alb_{cid}.jpg" if art_600 else None
 
+    # 앨범 세부 장르 교차 조회 (클릭 트랙의 기존 세부 장르 + Deezer + MusicBrainz)
+    seed_subs = parse_subgenres_field(clicked_track) if clicked_track else []
+    album_subgenres = list(seed_subs)
+    if not [s for s in album_subgenres if s != "팝"]:
+        for ds in enrich_subgenres_for_track(genre, first_t.get("trackName") or album_name, album_artist, use_musicbrainz=True):
+            if ds not in album_subgenres:
+                album_subgenres.append(ds)
+    album_subgenres = album_subgenres[:3]
+
     total_dur = 0
     normalized_tracks = []
     clicked_tid = str((clicked_track or {}).get("itunes_track_id") or "").strip()
@@ -924,15 +1370,23 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         ):
             tkey = clicked_tkey
             yt_vid = clicked_track.get("youtube_video_id") or (existing.get("youtube_video_id") if existing else None)
+            aud_vid = clicked_track.get("audio_youtube_id") or (existing.get("audio_youtube_id") if existing else None)
             mv_id = clicked_track.get("movie_id") or (existing.get("movie_id") if existing else None)
         elif existing:
             tkey = existing["track_key"]
             yt_vid = existing.get("youtube_video_id")
+            aud_vid = existing.get("audio_youtube_id")
             mv_id = existing.get("movie_id")
         else:
             tkey = _build_track_key(itunes_track_id=tid, title=t_title, artist_name=t_artist)
             yt_vid = None
+            aud_vid = None
             mv_id = None
+
+        trk_subs = parse_subgenres_field(existing) if existing else []
+        for asub in album_subgenres:
+            if asub not in trk_subs:
+                trk_subs.append(asub)
 
         normalized_tracks.append(
             {
@@ -947,9 +1401,11 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
                 "release_year": _extract_year(t_rel) or rel_year,
                 "release_date": t_rel,
                 "genre": (item.get("primaryGenreName") or genre).strip(),
+                "subgenres": trk_subs[:3],
                 "duration_ms": int(t_dur) if isinstance(t_dur, (int, float)) else None,
                 "itunes_track_id": tid or None,
                 "youtube_video_id": yt_vid,
+                "audio_youtube_id": aud_vid,
                 "movie_id": mv_id,
                 "artwork_remote_url": t_art or None,
                 "artwork_filename": f"it_{tid}.jpg" if tid and t_art else alb_art_file,
@@ -967,6 +1423,7 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         "release_year": rel_year,
         "release_date": rel_date,
         "genre": genre,
+        "subgenres": album_subgenres,
         "track_count": len(normalized_tracks),
         "total_duration_ms": total_dur or None,
         "artwork_remote_url": art_600 or art_300 or None,
@@ -994,6 +1451,14 @@ def serialize_music_album(album_row, track_rows):
 
     album_name = (album_row.get("album_name") or "").strip()
     artist_name = (album_row.get("artist_name") or "Unknown Artist").strip()
+    primary_genre = (album_row.get("genre") or "").strip() or "Music"
+    alb_subs = parse_subgenres_field(album_row)
+    if not alb_subs:
+        for st in serialized_tracks:
+            for s in (st.get("subgenres") or []):
+                if s not in alb_subs:
+                    alb_subs.append(s)
+
     return {
         "album_key": album_row.get("album_key"),
         "itunes_collection_id": album_row.get("itunes_collection_id"),
@@ -1001,7 +1466,9 @@ def serialize_music_album(album_row, track_rows):
         "artist_name": artist_name,
         "release_year": album_row.get("release_year"),
         "release_date": album_row.get("release_date"),
-        "genre": album_row.get("genre") or "Music",
+        "genre": primary_genre,
+        "subgenres": alb_subs[:3],
+        "genre_display": build_genre_display(primary_genre, alb_subs[:3]),
         "track_count": len(serialized_tracks) or album_row.get("track_count") or 1,
         "total_duration_ms": total_ms,
         "total_duration_label": format_album_total_duration(total_ms),
@@ -1010,9 +1477,36 @@ def serialize_music_album(album_row, track_rows):
         or (serialized_tracks[0].get("artwork_remote_url") if serialized_tracks else None),
         "apple_album_url": album_row.get("apple_album_url"),
         "copyright": album_row.get("copyright"),
+        "youtube_music_search_url": f"https://music.youtube.com/search?q={quote(f'{artist_name} {album_name}'.strip())}",
         "platform_links": build_platform_links(album_name, artist_name),
         "tracks": serialized_tracks,
     }
+
+
+def _ensure_album_has_subgenres(alb_row, track_rows):
+    """기존 캐시된 앨범에 세부 장르가 비어 있으면 1회 보강 후 DB에 반영합니다."""
+    if parse_subgenres_field(alb_row):
+        return alb_row, track_rows
+    if any(parse_subgenres_field(t) for t in track_rows):
+        return alb_row, track_rows
+    subs = enrich_subgenres_for_track(
+        alb_row.get("genre"),
+        (track_rows[0].get("title") if track_rows else alb_row.get("album_name")),
+        alb_row.get("artist_name"),
+        use_musicbrainz=True,
+    )
+    if subs:
+        alb_row = dict(alb_row)
+        alb_row["subgenres"] = subs
+        db.upsert_music_album(alb_row)
+        patched_tracks = []
+        for tr in track_rows:
+            ntr = dict(tr)
+            ntr["subgenres"] = subs
+            patched_tracks.append(ntr)
+        db.upsert_music_tracks(patched_tracks)
+        return alb_row, patched_tracks
+    return alb_row, track_rows
 
 
 def get_or_sync_track_album(track_key):
@@ -1029,6 +1523,7 @@ def get_or_sync_track_album(track_key):
             alb_tracks = db.fetch_album_tracks(existing_alb_key)
             if alb_tracks:
                 db.record_api_metric("music", hit=True)
+                alb_row, alb_tracks = _ensure_album_has_subgenres(alb_row, alb_tracks)
                 bundle = serialize_music_album(alb_row, alb_tracks)
                 return {
                     "album": bundle,
@@ -1061,6 +1556,7 @@ def get_or_sync_track_album(track_key):
             alb_tracks = db.fetch_album_tracks(cached_by_cid["album_key"])
             if alb_tracks:
                 db.record_api_metric("music", hit=True)
+                cached_by_cid, alb_tracks = _ensure_album_has_subgenres(cached_by_cid, alb_tracks)
                 matched_sel = next(
                     (
                         r["track_key"]
@@ -1107,6 +1603,12 @@ def get_or_sync_track_album(track_key):
             }
 
     # 4) iTunes 미등록 YouTube 음원 또는 영화 OST 폴백 앨범 구성
+    fallback_subs = parse_subgenres_field(track) or enrich_subgenres_for_track(
+        track.get("genre"),
+        track.get("title"),
+        track.get("artist_name"),
+        use_musicbrainz=True,
+    )
     if track.get("movie_id"):
         ost_key = f"ost_alb_{track['movie_id']}"
         ost_tracks = db.fetch_movie_ost_tracks(track["movie_id"]) or [track]
@@ -1116,6 +1618,8 @@ def get_or_sync_track_album(track_key):
                 ot["track_number"] = idx
             if not ot.get("disc_number"):
                 ot["disc_number"] = 1
+            if not parse_subgenres_field(ot):
+                ot["subgenres"] = fallback_subs or ["사운드트랙"]
         fallback_alb = {
             "album_key": ost_key,
             "itunes_collection_id": None,
@@ -1124,6 +1628,7 @@ def get_or_sync_track_album(track_key):
             "release_year": track.get("release_year"),
             "release_date": track.get("release_date"),
             "genre": track.get("genre") or "Soundtrack",
+            "subgenres": fallback_subs or ["사운드트랙"],
             "track_count": len(ost_tracks),
             "total_duration_ms": None,
             "artwork_remote_url": track.get("artwork_remote_url"),
@@ -1148,6 +1653,7 @@ def get_or_sync_track_album(track_key):
     single_track["album_key"] = single_key
     single_track["track_number"] = 1
     single_track["disc_number"] = 1
+    single_track["subgenres"] = fallback_subs
     single_alb = {
         "album_key": single_key,
         "itunes_collection_id": None,
@@ -1156,6 +1662,7 @@ def get_or_sync_track_album(track_key):
         "release_year": track.get("release_year"),
         "release_date": track.get("release_date"),
         "genre": track.get("genre") or "Music",
+        "subgenres": fallback_subs,
         "track_count": 1,
         "total_duration_ms": track.get("duration_ms"),
         "artwork_remote_url": track.get("artwork_remote_url"),

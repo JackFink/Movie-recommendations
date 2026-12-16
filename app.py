@@ -1765,12 +1765,14 @@ def api_music_charts():
         return ("", 204)
     ensure_db_ready()
 
-    chart_code = (request.args.get("chart") or "kr_popular").strip()
-    if chart_code not in music_client.MUSIC_CHART_MAP:
-        chart_code = "kr_popular"
+    chart_code = (request.args.get("chart") or "kr_ytm_songs").strip()
+    raw_limit = (request.args.get("limit") or "").strip().lower()
+    if not raw_limit or raw_limit in ("all", "0"):
+        limit = None
+    else:
+        parsed_lim = _parse_optional_int(raw_limit)
+        limit = max(1, min(parsed_lim, 200)) if parsed_lim else None
 
-    limit = _parse_optional_int(request.args.get("limit")) or 20
-    limit = max(1, min(limit, 50))
     force_refresh = (request.args.get("refresh") or "").strip().lower() == "true"
 
     result = music_client.get_or_sync_music_chart(
@@ -1839,7 +1841,8 @@ def api_music_track_resolve_video(track_key):
     if not clean_key:
         return jsonify({"error": "유효한 track_key가 필요합니다."}), 400
 
-    resolved = music_client.resolve_track_youtube_video(clean_key)
+    prefer_audio = (request.args.get("prefer_audio") or "true").strip().lower() != "false"
+    resolved = music_client.resolve_track_youtube_video(clean_key, prefer_audio=prefer_audio)
     if not resolved:
         return jsonify({"error": "해당 음원 정보를 찾을 수 없습니다."}), 404
     return jsonify(resolved)

@@ -105,14 +105,16 @@
         summaryLoading: false,
         watchedCount: 0,
         wishlistCount: 0,
-        // 국내 · 해외 공식 음악 순위 및 누적 음원 카탈로그 상태
-        activeMusicChart: 'kr_popular',
+        // 국내 · 해외 공식 YouTube Music 차트(차트별 유동 곡수) 및 누적 음원 카탈로그 상태
+        activeMusicChart: 'kr_ytm_songs',
         musicChartsMeta: [
-            { code: 'kr_popular', label: '한국 인기 TOP 20' },
-            { code: 'us_top_songs', label: '미국 Top Songs' },
-            { code: 'us_popular_mv', label: '미국 인기 MV·음원' },
-            { code: 'gb_top_songs', label: '영국 Top Songs' },
-            { code: 'jp_top_songs', label: '일본 Top Songs' },
+            { code: 'kr_ytm_songs', label: '한국 인기곡' },
+            { code: 'global_ytm_songs', label: '글로벌 인기곡' },
+            { code: 'kr_ytm_mv', label: '한국 일간 인기 MV' },
+            { code: 'kr_ytm_shorts', label: '한국 쇼츠 인기곡' },
+            { code: 'us_ytm_songs', label: '미국 인기곡' },
+            { code: 'gb_ytm_songs', label: '영국 인기곡' },
+            { code: 'jp_ytm_songs', label: '일본 인기곡' },
             { code: 'movie_ost', label: '인기 영화 공식 OST' },
         ],
         musicChartItems: [],
@@ -121,8 +123,11 @@
         activeMusicAlbum: null,
         activeAlbumTracks: [],
         activeAlbumTrackKey: '',
-        albumPlayMode: 'video',
         albumPlaySeq: 0,
+        ytmShowVideoStage: false,
+        ytmVolume: 100,
+        ytmIsPlaying: false,
+        ytmBackend: 'yt',
     };
 
     const els = {
@@ -2750,8 +2755,9 @@
             ? `<span class="music-meta-year">${escapeHtml(String(item.release_year))}</span>`
             : '';
         const albumText = item.album_name ? escapeHtml(item.album_name) : '';
-        const genreHtml = item.genre && item.genre !== 'Music'
-            ? `<span class="music-meta-genre">${escapeHtml(item.genre)}</span>`
+        const genreLabel = (item.genre_display || item.genre || '').trim();
+        const genreHtml = genreLabel && genreLabel !== 'Music'
+            ? `<span class="music-meta-genre">${escapeHtml(genreLabel)}</span>`
             : '';
         const movieBtnHtml = item.movie_id
             ? `<button type="button" class="music-meta-movie-btn js-music-open-movie" data-movie-id="${item.movie_id}" title="영화 상세 정보 보기">영화: ${escapeHtml(item.movie_title || '상세')}</button>`
@@ -2839,9 +2845,12 @@
         }
 
         try {
-            const data = await apiFetch(`/api/music/charts?chart=${encodeURIComponent(state.activeMusicChart)}&limit=20`);
+            const data = await apiFetch(`/api/music/charts?chart=${encodeURIComponent(state.activeMusicChart)}`);
             if (Array.isArray(data.available_charts) && data.available_charts.length > 0) {
                 state.musicChartsMeta = data.available_charts;
+                if (data.chart && data.chart.code) {
+                    state.activeMusicChart = data.chart.code;
+                }
                 renderMusicChartTabs();
             }
             state.musicChartItems = data.items || [];
@@ -2849,24 +2858,92 @@
             renderMusicChartGrid(state.musicChartItems);
 
             if (els.musicChartSummaryText) {
-                const desc = (data.chart && data.chart.description) || '공식 음악 순위';
+                const desc = (data.chart && data.chart.description) || 'YouTube Music 공식 음악 순위';
                 const cacheTag = data.cached ? 'DB 캐시 응답' : '실시간 갱신 · DB 저장 완료';
-                els.musicChartSummaryText.textContent = `${desc} (${state.musicChartItems.length}곡 · ${cacheTag})`;
+                els.musicChartSummaryText.textContent = `${desc} (전체 ${state.musicChartItems.length}곡 유동 노출 · ${cacheTag})`;
             }
         } catch (err) {
             els.musicChartGrid.innerHTML = `<div class="slider-empty-state">${escapeHtml(err.message || '음악 순위를 불러오지 못했습니다.')}</div>`;
         }
     }
 
+    let ytmPlayer = null;
+    let ytmPlayerReady = false;
+    let ytmProgressTimer = null;
+    let ytmSeeking = false;
+
+    const YTM_PLAY_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="8 5 19 12 8 19"/></svg>';
+    const YTM_PAUSE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/></svg>';
+
+    function formatSecClock(sec) {
+        const n = Math.max(0, Math.floor(Number(sec) || 0));
+        const m = Math.floor(n / 60);
+        const s = n % 60;
+        return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function updateYtmPlayPauseIcon(isPlaying) {
+        state.ytmIsPlaying = Boolean(isPlaying);
+        const btn = document.getElementById('ytmPlayPauseBtn');
+        if (btn) {
+            btn.innerHTML = state.ytmIsPlaying ? YTM_PAUSE_SVG : YTM_PLAY_SVG;
+            btn.setAttribute('aria-label', state.ytmIsPlaying ? '일시정지' : '재생');
+        }
+    }
+
+    function stopYtmProgressTimer() {
+        if (ytmProgressTimer) {
+            clearInterval(ytmProgressTimer);
+            ytmProgressTimer = null;
+        }
+    }
+
+    function startYtmProgressTimer() {
+        stopYtmProgressTimer();
+        ytmProgressTimer = setInterval(() => {
+            if (ytmSeeking) return;
+            let cur = 0;
+            let dur = 0;
+            if (state.ytmBackend === 'yt' && ytmPlayer && ytmPlayerReady && typeof ytmPlayer.getCurrentTime === 'function') {
+                cur = Number(ytmPlayer.getCurrentTime() || 0);
+                dur = Number(ytmPlayer.getDuration() || 0);
+            } else if (state.ytmBackend === 'audio') {
+                const audioEl = document.getElementById('albumAudioPlayer');
+                if (audioEl) {
+                    cur = Number(audioEl.currentTime || 0);
+                    dur = Number(audioEl.duration || 0);
+                }
+            }
+            const curEl = document.getElementById('ytmCurTime');
+            const durEl = document.getElementById('ytmDurTime');
+            const seekEl = document.getElementById('ytmSeekRange');
+            if (curEl) curEl.textContent = formatSecClock(cur);
+            if (dur > 0 && Number.isFinite(dur)) {
+                if (durEl) durEl.textContent = formatSecClock(dur);
+                if (seekEl) seekEl.value = String(Math.min(1000, Math.round((cur / dur) * 1000)));
+            }
+        }, 250);
+    }
+
+    function destroyYtmPlayer() {
+        stopYtmProgressTimer();
+        ytmPlayerReady = false;
+        if (ytmPlayer) {
+            try { ytmPlayer.stopVideo(); } catch (e) {}
+            try { ytmPlayer.destroy(); } catch (e) {}
+            ytmPlayer = null;
+        }
+    }
+
     function stopAlbumModalMedia() {
         state.albumPlaySeq += 1;
-        const iframeEl = document.getElementById('albumVideoIframe');
-        if (iframeEl) iframeEl.src = '';
+        destroyYtmPlayer();
         const audioEl = document.getElementById('albumAudioPlayer');
         if (audioEl) {
             try { audioEl.pause(); } catch (e) {}
             audioEl.removeAttribute('src');
         }
+        updateYtmPlayPauseIcon(false);
     }
 
     function closeMusicAlbumModal() {
@@ -2876,11 +2953,30 @@
         }
     }
 
+    function waitForYouTubeIframeApi(timeoutMs = 3500) {
+        if (window.YT && window.YT.Player) return Promise.resolve(true);
+        return new Promise((resolve) => {
+            const start = Date.now();
+            const timer = setInterval(() => {
+                if (window.YT && window.YT.Player) {
+                    clearInterval(timer);
+                    resolve(true);
+                } else if (Date.now() - start >= timeoutMs) {
+                    clearInterval(timer);
+                    resolve(false);
+                }
+            }, 80);
+        });
+    }
+
     function buildAlbumHeaderPlatformIconsHtml(album) {
         const rawLinks = Array.isArray(album.platform_links) ? album.platform_links : [];
         const customized = rawLinks.map((pf) => {
             if (pf.id === 'apple_music' && album.apple_album_url) {
                 return Object.assign({}, pf, { url: album.apple_album_url });
+            }
+            if (pf.id === 'youtube_music' && album.youtube_music_search_url) {
+                return Object.assign({}, pf, { url: album.youtube_music_search_url });
             }
             return pf;
         });
@@ -2889,6 +2985,8 @@
 
     function renderMusicAlbumModalContent() {
         if (!els.musicAlbumModalBody || !state.activeMusicAlbum) return;
+        destroyYtmPlayer();
+
         const alb = state.activeMusicAlbum;
         const tracks = state.activeAlbumTracks || [];
         if (els.musicAlbumModalTitle) {
@@ -2900,8 +2998,13 @@
             ? `<img class="album-hero-cover-img" ${mediaImgAttrs(alb.artwork_cache_url, alb.artwork_remote_url)} alt="${escapeHtml(alb.album_name)} 앨범 커버">`
             : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:2rem;color:var(--text-muted);" aria-hidden="true">♪</span>`;
 
+        const miniCoverHtml = hasCover
+            ? `<img id="ytmBarCoverImg" class="ytm-mini-cover" ${mediaImgAttrs(alb.artwork_cache_url, alb.artwork_remote_url)} alt="">`
+            : `<div id="ytmBarCoverImg" class="ytm-mini-cover"></div>`;
+
         const metaChips = [];
-        if (alb.genre) metaChips.push(escapeHtml(alb.genre));
+        const albGenreText = (alb.genre_display || alb.genre || '').trim();
+        if (albGenreText) metaChips.push(escapeHtml(albGenreText));
         if (alb.release_year) metaChips.push(`${escapeHtml(String(alb.release_year))}년`);
         if (alb.release_date) metaChips.push(`발매 ${escapeHtml(alb.release_date)}`);
 
@@ -2910,18 +3013,18 @@
             alb.total_duration_label ? alb.total_duration_label : '',
         ].filter(Boolean).join(' · ');
 
-        const hasAnyPreview = tracks.some((t) => Boolean(t.preview_url));
-
         const tracksHtml = tracks.map((t, idx) => {
             const trkNum = t.track_number || (idx + 1);
             const isPlaying = t.track_key === state.activeAlbumTrackKey;
             const durText = t.duration_label || '';
+            const trkGenre = (t.genre_display || '').trim();
+            const subInfo = [t.artist_name, (trkGenre && trkGenre !== albGenreText) ? trkGenre : ''].filter(Boolean).join(' · ');
             return `
                 <div class="album-track-item ${isPlaying ? 'playing' : ''}" data-album-track-key="${escapeHtml(t.track_key)}">
                     <span class="album-trk-num">${isPlaying ? '▶' : escapeHtml(String(trkNum))}</span>
                     <button type="button" class="album-trk-select-btn js-select-album-track" data-track-key="${escapeHtml(t.track_key)}">
                         <span class="album-trk-title">${escapeHtml(t.title)}</span>
-                        <span class="album-trk-artist">${escapeHtml(t.artist_name)}</span>
+                        <span class="album-trk-artist">${escapeHtml(subInfo)}</span>
                     </button>
                     <span class="album-trk-duration">${escapeHtml(durText)}</span>
                     <div class="music-platform-icons" role="group" aria-label="${escapeHtml(t.title)} 스트리밍 바로가기">
@@ -2930,6 +3033,8 @@
                 </div>
             `;
         }).join('');
+
+        const stageClass = state.ytmShowVideoStage ? 'ytm-stage-wrap video-open' : 'ytm-stage-wrap audio-only';
 
         els.musicAlbumModalBody.innerHTML = `
             <div class="album-detail-hero">
@@ -2946,35 +3051,54 @@
             </div>
 
             <div class="album-player-box">
-                <div class="album-player-topbar">
-                    <div class="album-now-playing">
-                        <span class="album-now-badge">재생 중</span>
-                        <span id="albumNowPlayingLabel">곡을 준비하는 중...</span>
-                    </div>
-                    <div class="album-player-controls">
-                        <button type="button" id="albumPrevTrackBtn" class="btn-mini" title="이전 트랙">⏮ 이전</button>
-                        <button type="button" id="albumNextTrackBtn" class="btn-mini" title="다음 트랙">다음 ⏭</button>
-                        <div class="album-mode-switch" role="group" aria-label="재생 방식 전환">
-                            <button type="button" class="chip js-album-play-mode ${state.albumPlayMode === 'video' ? 'active' : ''}" data-mode="video">전곡 영상·음원</button>
-                            ${hasAnyPreview ? `<button type="button" class="chip js-album-play-mode ${state.albumPlayMode === 'audio' ? 'active' : ''}" data-mode="audio">연속 미리듣기</button>` : ''}
+                <div class="ytm-player-bar" role="region" aria-label="YouTube Music 스타일 오디오 플레이어">
+                    <div class="ytm-bar-main">
+                        <div class="ytm-track-ident">
+                            ${miniCoverHtml}
+                            <div class="ytm-ident-texts">
+                                <span class="ytm-brand-tag">${MUSIC_PLATFORM_SVGS.youtube_music} YouTube Music Player</span>
+                                <div id="ytmNowTitle" class="ytm-now-title">곡을 준비하는 중...</div>
+                                <div id="ytmNowArtist" class="ytm-now-artist">${escapeHtml(alb.artist_name)}</div>
+                            </div>
+                        </div>
+
+                        <div class="ytm-transport">
+                            <button type="button" id="albumPrevTrackBtn" class="ytm-nav-btn" title="이전 수록곡" aria-label="이전 수록곡">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                            </button>
+                            <button type="button" id="ytmPlayPauseBtn" class="ytm-play-btn" title="재생 / 일시정지" aria-label="재생">
+                                ${YTM_PLAY_SVG}
+                            </button>
+                            <button type="button" id="albumNextTrackBtn" class="ytm-nav-btn" title="다음 수록곡" aria-label="다음 수록곡">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                            </button>
+                        </div>
+
+                        <div class="ytm-utility">
+                            <div class="ytm-vol-wrap" title="볼륨 조절">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                                <input type="range" id="ytmVolumeRange" class="ytm-vol-range" min="0" max="100" value="${state.ytmVolume}" aria-label="볼륨">
+                            </div>
+                            <button type="button" id="ytmToggleVideoBtn" class="chip ${state.ytmShowVideoStage ? 'active' : ''}" title="뮤직비디오/아트트랙 영상 화면 펼치기">${state.ytmShowVideoStage ? '영상 접기' : '영상 보기'}</button>
+                            <a id="ytmOpenDirectLink" class="music-platform-icon-link pf-youtube_music" href="${escapeHtml(alb.youtube_music_search_url || 'https://music.youtube.com')}" target="_blank" rel="noopener noreferrer" title="YouTube Music에서 직접 열기" aria-label="YouTube Music에서 직접 열기">${MUSIC_PLATFORM_SVGS.youtube_music}</a>
                         </div>
                     </div>
+
+                    <div class="ytm-seek-row">
+                        <span id="ytmCurTime" class="ytm-time-label">0:00</span>
+                        <input type="range" id="ytmSeekRange" class="ytm-seek-range" min="0" max="1000" value="0" aria-label="재생 위치">
+                        <span id="ytmDurTime" class="ytm-time-label end">0:00</span>
+                    </div>
                 </div>
 
-                <div id="albumVideoPane" class="album-video-wrap" style="display:${state.albumPlayMode === 'video' ? 'block' : 'none'};">
-                    <iframe id="albumVideoIframe" src="" title="앨범 수록곡 플레이어"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowfullscreen></iframe>
+                <div id="ytmStageWrap" class="${stageClass}">
+                    <div id="ytmPlayerMount"></div>
                 </div>
-
-                <div id="albumAudioPane" class="album-audio-wrap" style="display:${state.albumPlayMode === 'audio' ? 'flex' : 'none'};">
-                    <audio id="albumAudioPlayer" controls preload="auto"></audio>
-                    <span id="albumAudioHint" class="album-audio-hint">한 트랙 재생이 끝나면 앨범 다음 수록곡으로 자동 넘어갑니다.</span>
-                </div>
+                <audio id="albumAudioPlayer" preload="auto" style="display:none;"></audio>
             </div>
 
             <div class="album-tracklist-header">
-                <span>수록곡 목록 (${tracks.length}곡 · 곡을 클릭하면 즉시 전환 재생)</span>
+                <span>수록곡 전체 목록 (${tracks.length}곡 · 한 곡 종료 시 다음 트랙 자동 연속 재생)</span>
                 <span>시간 · 바로가기</span>
             </div>
 
@@ -2987,9 +3111,146 @@
 
         const audioEl = document.getElementById('albumAudioPlayer');
         if (audioEl) {
-            audioEl.addEventListener('ended', () => {
-                stepAlbumTrack(1);
+            audioEl.volume = Math.max(0, Math.min(1, state.ytmVolume / 100));
+            audioEl.addEventListener('play', () => updateYtmPlayPauseIcon(true));
+            audioEl.addEventListener('pause', () => updateYtmPlayPauseIcon(false));
+            audioEl.addEventListener('ended', () => stepAlbumTrack(1));
+        }
+
+        const seekEl = document.getElementById('ytmSeekRange');
+        if (seekEl) {
+            seekEl.addEventListener('pointerdown', () => { ytmSeeking = true; });
+            seekEl.addEventListener('change', () => {
+                const ratio = Number(seekEl.value || 0) / 1000;
+                if (state.ytmBackend === 'yt' && ytmPlayer && ytmPlayerReady && typeof ytmPlayer.getDuration === 'function') {
+                    const d = Number(ytmPlayer.getDuration() || 0);
+                    if (d > 0) ytmPlayer.seekTo(d * ratio, true);
+                } else if (state.ytmBackend === 'audio' && audioEl && Number.isFinite(audioEl.duration)) {
+                    audioEl.currentTime = audioEl.duration * ratio;
+                }
+                ytmSeeking = false;
             });
+        }
+
+        const volEl = document.getElementById('ytmVolumeRange');
+        if (volEl) {
+            volEl.addEventListener('input', () => {
+                state.ytmVolume = Number(volEl.value || 0);
+                if (ytmPlayer && ytmPlayerReady && typeof ytmPlayer.setVolume === 'function') {
+                    ytmPlayer.setVolume(state.ytmVolume);
+                }
+                if (audioEl) {
+                    audioEl.volume = Math.max(0, Math.min(1, state.ytmVolume / 100));
+                }
+            });
+        }
+    }
+
+    function playFallbackPreviewStream(target) {
+        const audioEl = document.getElementById('albumAudioPlayer');
+        if (!target || !target.preview_url || !audioEl) {
+            updateYtmPlayPauseIcon(false);
+            return;
+        }
+        state.ytmBackend = 'audio';
+        if (ytmPlayer && ytmPlayerReady && typeof ytmPlayer.stopVideo === 'function') {
+            try { ytmPlayer.stopVideo(); } catch (e) {}
+        }
+        audioEl.src = target.preview_url;
+        audioEl.volume = Math.max(0, Math.min(1, state.ytmVolume / 100));
+        startYtmProgressTimer();
+        audioEl.play().then(() => updateYtmPlayPauseIcon(true)).catch(() => updateYtmPlayPauseIcon(false));
+    }
+
+    async function launchYtmTrackEngine(ytId, target, seq) {
+        const audioEl = document.getElementById('albumAudioPlayer');
+        if (audioEl) {
+            try { audioEl.pause(); } catch (e) {}
+            audioEl.removeAttribute('src');
+        }
+
+        if (!ytId) {
+            playFallbackPreviewStream(target);
+            return;
+        }
+
+        state.ytmBackend = 'yt';
+        if (ytmPlayer && ytmPlayerReady && typeof ytmPlayer.loadVideoById === 'function') {
+            ytmPlayer.loadVideoById(ytId);
+            if (typeof ytmPlayer.setVolume === 'function') ytmPlayer.setVolume(state.ytmVolume);
+            startYtmProgressTimer();
+            return;
+        }
+
+        const apiReady = await waitForYouTubeIframeApi(3500);
+        if (seq !== state.albumPlaySeq) return;
+
+        const mountEl = document.getElementById('ytmPlayerMount');
+        if (!mountEl) return;
+
+        if (!apiReady) {
+            mountEl.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+            updateYtmPlayPauseIcon(true);
+            return;
+        }
+
+        ytmPlayerReady = false;
+        ytmPlayer = new window.YT.Player('ytmPlayerMount', {
+            videoId: ytId,
+            playerVars: {
+                autoplay: 1,
+                rel: 0,
+                playsinline: 1,
+                modestbranding: 1,
+            },
+            events: {
+                onReady: (ev) => {
+                    ytmPlayerReady = true;
+                    try {
+                        ev.target.setVolume(state.ytmVolume);
+                        ev.target.playVideo();
+                    } catch (e) {}
+                    startYtmProgressTimer();
+                },
+                onStateChange: (ev) => {
+                    if (ev.data === 1) {
+                        updateYtmPlayPauseIcon(true);
+                        startYtmProgressTimer();
+                    } else if (ev.data === 2) {
+                        updateYtmPlayPauseIcon(false);
+                    } else if (ev.data === 0) {
+                        stepAlbumTrack(1);
+                    }
+                },
+                onError: () => {
+                    const curTrack = (state.activeAlbumTracks || []).find((x) => x.track_key === state.activeAlbumTrackKey);
+                    if (curTrack && curTrack.preview_url) {
+                        playFallbackPreviewStream(curTrack);
+                    }
+                },
+            },
+        });
+    }
+
+    function toggleYtmPlayPause() {
+        if (state.ytmBackend === 'yt' && ytmPlayer && ytmPlayerReady) {
+            const pState = typeof ytmPlayer.getPlayerState === 'function' ? ytmPlayer.getPlayerState() : -1;
+            if (pState === 1) {
+                ytmPlayer.pauseVideo();
+                updateYtmPlayPauseIcon(false);
+            } else {
+                ytmPlayer.playVideo();
+                updateYtmPlayPauseIcon(true);
+            }
+            return;
+        }
+        const audioEl = document.getElementById('albumAudioPlayer');
+        if (audioEl && audioEl.src) {
+            if (audioEl.paused) {
+                audioEl.play().catch(() => {});
+            } else {
+                audioEl.pause();
+            }
         }
     }
 
@@ -2999,9 +3260,6 @@
 
         const target = tracks.find((t) => t.track_key === trackKey) || tracks[0];
         state.activeAlbumTrackKey = target.track_key;
-        if (modeOverride) {
-            state.albumPlayMode = modeOverride;
-        }
 
         const seq = ++state.albumPlaySeq;
         const trkIdx = tracks.findIndex((t) => t.track_key === target.track_key);
@@ -3023,79 +3281,47 @@
                     row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
                 }
             });
-
-            els.musicAlbumModalBody.querySelectorAll('.js-album-play-mode').forEach((b) => {
-                b.classList.toggle('active', b.dataset.mode === state.albumPlayMode);
-            });
         }
 
-        const nowLabel = document.getElementById('albumNowPlayingLabel');
-        if (nowLabel) {
-            nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
+        const nowTitleEl = document.getElementById('ytmNowTitle');
+        const nowArtistEl = document.getElementById('ytmNowArtist');
+        const curTimeEl = document.getElementById('ytmCurTime');
+        const durTimeEl = document.getElementById('ytmDurTime');
+        const seekEl = document.getElementById('ytmSeekRange');
+        const directLinkEl = document.getElementById('ytmOpenDirectLink');
+
+        if (nowTitleEl) nowTitleEl.textContent = `${trkNum}. ${target.title}`;
+        if (nowArtistEl) nowArtistEl.textContent = [target.artist_name, target.genre_display].filter(Boolean).join(' · ');
+        if (curTimeEl) curTimeEl.textContent = '0:00';
+        if (durTimeEl) durTimeEl.textContent = target.duration_label || '0:00';
+        if (seekEl) seekEl.value = '0';
+        if (directLinkEl && target.youtube_music_url) {
+            directLinkEl.href = target.youtube_music_url;
         }
 
-        const videoPane = document.getElementById('albumVideoPane');
-        const audioPane = document.getElementById('albumAudioPane');
-        const iframeEl = document.getElementById('albumVideoIframe');
-        const audioEl = document.getElementById('albumAudioPlayer');
-
-        let effectiveMode = state.albumPlayMode;
-        if (effectiveMode === 'audio' && !target.preview_url) {
-            effectiveMode = 'video';
-        }
-
-        if (effectiveMode === 'audio' && target.preview_url) {
-            if (iframeEl) iframeEl.src = '';
-            if (videoPane) videoPane.style.display = 'none';
-            if (audioPane) audioPane.style.display = 'flex';
-            if (audioEl) {
-                audioEl.src = target.preview_url;
-                audioEl.play().catch(() => {});
-            }
-            return;
-        }
-
-        // 기본 'video' 모드: 공식 YouTube 전곡 영상·음원 내장 재생
-        if (audioEl) {
-            try { audioEl.pause(); } catch (e) {}
-            audioEl.removeAttribute('src');
-        }
-        if (audioPane) audioPane.style.display = 'none';
-        if (videoPane) videoPane.style.display = 'block';
-
-        let ytId = (target.youtube_video_id || '').trim();
+        let ytId = (target.play_youtube_id || target.audio_youtube_id || target.youtube_video_id || '').trim();
         if (!ytId) {
-            if (nowLabel) {
-                nowLabel.textContent = `${trkNum}. ${target.title} — 공식 음원 연결 중...`;
-            }
+            if (nowTitleEl) nowTitleEl.textContent = `${trkNum}. ${target.title} (YouTube Music 음원 연결 중...)`;
             try {
-                const resolved = await apiFetch(`/api/music/tracks/${encodeURIComponent(target.track_key)}/video`);
+                const resolved = await apiFetch(`/api/music/tracks/${encodeURIComponent(target.track_key)}/video?prefer_audio=true`);
                 if (seq !== state.albumPlaySeq) return;
                 if (resolved && resolved.youtube_video_id) {
                     ytId = resolved.youtube_video_id;
-                    target.youtube_video_id = ytId;
+                    target.play_youtube_id = ytId;
+                    target.youtube_video_id = target.youtube_video_id || ytId;
+                    target.audio_youtube_id = resolved.audio_youtube_id || ytId;
+                    if (resolved.youtube_music_url) {
+                        target.youtube_music_url = resolved.youtube_music_url;
+                        if (directLinkEl) directLinkEl.href = resolved.youtube_music_url;
+                    }
                 }
             } catch (err) {
                 if (seq !== state.albumPlaySeq) return;
             }
-            if (nowLabel) {
-                nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
-            }
+            if (nowTitleEl) nowTitleEl.textContent = `${trkNum}. ${target.title}`;
         }
 
-        if (ytId && iframeEl) {
-            iframeEl.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
-            return;
-        }
-
-        // YouTube 쿼터 유예 등으로 영상 ID가 없을 때는 공식 오디오 미리듣기로 자동 무중단 전환
-        if (target.preview_url && audioEl) {
-            if (iframeEl) iframeEl.src = '';
-            if (videoPane) videoPane.style.display = 'none';
-            if (audioPane) audioPane.style.display = 'flex';
-            audioEl.src = target.preview_url;
-            audioEl.play().catch(() => {});
-        }
+        await launchYtmTrackEngine(ytId, target, seq);
     }
 
     function stepAlbumTrack(delta) {
@@ -3215,10 +3441,15 @@
 
     function exportMusicCatalogCsv() {
         const rows = state.musicCatalogItems || [];
-        const headers = ['title', 'artist_name', 'album_name', 'track_number', 'disc_number', 'release_year', 'release_date', 'genre', 'source_provider', 'youtube_video_id', 'itunes_track_id', 'itunes_collection_id'];
+        const headers = ['title', 'artist_name', 'album_name', 'track_number', 'disc_number', 'release_year', 'release_date', 'genre', 'subgenres_text', 'genre_display', 'source_provider', 'youtube_video_id', 'audio_youtube_id', 'itunes_track_id', 'itunes_collection_id'];
         const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const lines = [headers.join(',')].concat(
-            rows.map((r) => headers.map((h) => escapeCsv(r[h])).join(','))
+            rows.map((r) => {
+                const enrichedRow = Object.assign({}, r, {
+                    subgenres_text: Array.isArray(r.subgenres) ? r.subgenres.join(' / ') : '',
+                });
+                return headers.map((h) => escapeCsv(enrichedRow[h])).join(',');
+            })
         );
         triggerDownloadBlob('music_tracks_dataset.csv', 'text/csv;charset=utf-8;', '\uFEFF' + lines.join('\r\n'));
     }
@@ -3234,8 +3465,11 @@
             release_year: r.release_year,
             release_date: r.release_date,
             genre: r.genre,
+            subgenres: r.subgenres || [],
+            genre_display: r.genre_display || r.genre,
             source_provider: r.source_provider,
             youtube_video_id: r.youtube_video_id,
+            audio_youtube_id: r.audio_youtube_id,
             itunes_track_id: r.itunes_track_id,
             itunes_collection_id: r.itunes_collection_id,
         }));
@@ -4084,9 +4318,19 @@
                 activateAlbumTrackPlayback(trkBtn.dataset.trackKey);
                 return;
             }
-            const modeBtn = e.target.closest('.js-album-play-mode');
-            if (modeBtn && modeBtn.dataset.mode && modeBtn.dataset.mode !== state.albumPlayMode) {
-                activateAlbumTrackPlayback(state.activeAlbumTrackKey, modeBtn.dataset.mode);
+            if (e.target.closest('#ytmPlayPauseBtn')) {
+                toggleYtmPlayPause();
+                return;
+            }
+            const toggleVidBtn = e.target.closest('#ytmToggleVideoBtn');
+            if (toggleVidBtn) {
+                state.ytmShowVideoStage = !state.ytmShowVideoStage;
+                const stageEl = document.getElementById('ytmStageWrap');
+                if (stageEl) {
+                    stageEl.className = state.ytmShowVideoStage ? 'ytm-stage-wrap video-open' : 'ytm-stage-wrap audio-only';
+                }
+                toggleVidBtn.classList.toggle('active', state.ytmShowVideoStage);
+                toggleVidBtn.textContent = state.ytmShowVideoStage ? '영상 접기' : '영상 보기';
                 return;
             }
             if (e.target.closest('#albumPrevTrackBtn')) {
