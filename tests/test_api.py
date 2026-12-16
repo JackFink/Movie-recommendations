@@ -822,6 +822,24 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ".main-slider-track {" in css
     assert "scroll-snap-type: x mandatory;" in css
 
+    # 4) 최상단 헤더 간소화(보고싶은영화·시청완료 버튼, 아이콘, 테두리 제거) + 슬라이드 무테두리 + 슬라이드 세로폭 40% 확장(602px) 확인
+    header_idx = html.index('<header class="top-header">')
+    header_end_idx = html.index("</header>", header_idx)
+    header_block = html[header_idx:header_end_idx]
+    assert 'id="openWishlistModalBtn"' not in header_block
+    assert 'id="watchedModalBtn"' not in header_block
+    assert "<svg" not in header_block
+
+    top_hdr_css_idx = css.index(".top-header {")
+    assert "border: 0;" in css[top_hdr_css_idx : top_hdr_css_idx + 280]
+
+    hero_css_idx = css.index(".upcoming-hero-slider {")
+    assert "border: 0;" in css[hero_css_idx : hero_css_idx + 240]
+    main_slider_css_idx = css.index(".main-slider-section {")
+    assert "border: 0;" in css[main_slider_css_idx : main_slider_css_idx + 220]
+    viewport_css_idx = css.index(".single-slider-viewport {")
+    assert "height: 602px;" in css[viewport_css_idx : viewport_css_idx + 180]
+
     # 3) 두 슬라이드 각각 무조건 기본 활성화되는 2초(2000ms) 오토플레이·1/20 숫자 카운터·1장 단위 translate3d 롤링 확인
     assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
     assert "upcomingAutoplayEnabled: true," in js

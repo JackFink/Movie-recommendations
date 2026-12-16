@@ -103,6 +103,8 @@
         summaryWishItems: [],
         summaryWatchedItems: [],
         summaryLoading: false,
+        watchedCount: 0,
+        wishlistCount: 0,
     };
 
     const els = {
@@ -431,14 +433,25 @@
         }).join('')}</div>`;
     }
 
+    function updateCollectionCounts(watchedCnt, wishlistCnt) {
+        if (typeof watchedCnt === 'number' && !Number.isNaN(watchedCnt)) {
+            state.watchedCount = watchedCnt;
+            if (els.watchedCountBadge) els.watchedCountBadge.textContent = watchedCnt;
+        }
+        if (typeof wishlistCnt === 'number' && !Number.isNaN(wishlistCnt)) {
+            state.wishlistCount = wishlistCnt;
+            if (els.wishlistCountBadge) els.wishlistCountBadge.textContent = wishlistCnt;
+        }
+    }
+
     function renderAccountSummaryPopover() {
         if (!els.accountSummaryPopover) return;
         const u = state.currentUser;
         const wishCount = state.summaryLoading
-            ? Number(els.wishlistCountBadge?.textContent || 0)
+            ? state.wishlistCount
             : state.summaryWishItems.length;
         const watchedCount = state.summaryLoading
-            ? Number(els.watchedCountBadge?.textContent || 0)
+            ? state.watchedCount
             : state.summaryWatchedItems.length;
 
         let headHtml = '';
@@ -503,7 +516,10 @@
             <div class="popover-section">
                 <div class="popover-sec-header">
                     <span class="popover-sec-title">시청 완료 · 내 별점 <span class="badge-count">${watchedCount}</span></span>
-                    <button type="button" class="popover-link-btn" data-pop-action="open-watched">전체 보기</button>
+                    <div style="display:flex;gap:5px;">
+                        <button type="button" class="popover-link-btn" data-pop-action="open-watched-search">+ 추가</button>
+                        <button type="button" class="popover-link-btn" data-pop-action="open-watched">전체 보기</button>
+                    </div>
                 </div>
                 ${renderMiniMovieRowsHtml(state.summaryWatchedItems, 'watched')}
             </div>
@@ -521,8 +537,7 @@
             ]);
             state.summaryWishItems = wishData?.items || [];
             state.summaryWatchedItems = watchedData?.items || [];
-            if (els.wishlistCountBadge) els.wishlistCountBadge.textContent = state.summaryWishItems.length;
-            if (els.watchedCountBadge) els.watchedCountBadge.textContent = state.summaryWatchedItems.length;
+            updateCollectionCounts(state.summaryWatchedItems.length, state.summaryWishItems.length);
         } catch (err) {
             // 오프라인 시 기존 캐시 유지
         } finally {
@@ -1461,8 +1476,7 @@
         try {
             const data = await apiFetch(`/api/recommendations?${params.toString()}`);
             state.movies = data.movies || [];
-            els.watchedCountBadge.textContent = data.watched_count || 0;
-            els.wishlistCountBadge.textContent = data.wishlist_count || 0;
+            updateCollectionCounts(data.watched_count || 0, data.wishlist_count || 0);
             if (data.preferences) {
                 state.prefs = Object.assign(state.prefs, data.preferences);
                 renderTasteSummaryBanner();
@@ -1645,8 +1659,7 @@
             if (!preserveIndex) {
                 state.upcomingIndex = 0;
             }
-            els.watchedCountBadge.textContent = data.watched_count || 0;
-            els.wishlistCountBadge.textContent = data.wishlist_count || 0;
+            updateCollectionCounts(data.watched_count || 0, data.wishlist_count || 0);
             const sortLabel = state.upcomingSort === 'date' ? '개봉일 임박순 (D-Day)' : '기대작 인기순';
             if (els.upcomingSummaryText) {
                 els.upcomingSummaryText.textContent = `${state.upcomingMovies.length}편 (${sortLabel} · 1장씩 2초 자동 롤링 · 기준일 ${data.today})`;
@@ -1677,8 +1690,7 @@
         try {
             const data = await apiFetch(`/api/ott/popular?${params.toString()}`);
             state.sliderMovies = data.movies || [];
-            els.watchedCountBadge.textContent = data.watched_count || 0;
-            els.wishlistCountBadge.textContent = data.wishlist_count || 0;
+            updateCollectionCounts(data.watched_count || 0, data.wishlist_count || 0);
             const modeNote = els.ottExcludeWatchedCheck.checked ? '미시청 인기작' : '전체 인기 순위';
             if (els.sliderSummaryText) {
                 els.sliderSummaryText.textContent = `${data.provider_name} 지금 인기 있는 영화 ${state.sliderMovies.length}편 (${modeNote} · 2초 자동 슬라이드)`;
@@ -1844,7 +1856,7 @@
         try {
             const data = await apiFetch('/api/watched');
             const items = data.items || [];
-            els.watchedCountBadge.textContent = items.length;
+            updateCollectionCounts(items.length, null);
             if (items.length === 0) {
                 els.watchedModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">아직 시청 완료로 등록한 영화가 없습니다.</p>';
                 return;
@@ -1914,7 +1926,7 @@
         try {
             const data = await apiFetch('/api/wishlist');
             const items = data.items || [];
-            els.wishlistCountBadge.textContent = items.length;
+            updateCollectionCounts(null, items.length);
             if (items.length === 0) {
                 els.wishlistModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화 목록이 비어 있습니다.</p>';
                 return;
@@ -2440,8 +2452,7 @@
                     detail.movie.is_watched = true;
                     detail.movie.is_wishlisted = false;
                     detail.public_reviews = res.public_reviews;
-                    els.watchedCountBadge.textContent = res.watched_count;
-                    els.wishlistCountBadge.textContent = res.wishlist_count;
+                    updateCollectionCounts(res.watched_count, res.wishlist_count);
 
                     const pubListEl = document.getElementById('detailPublicReviewsList');
                     if (pubListEl) {
@@ -2853,7 +2864,9 @@
     els.savePrefBtn.addEventListener('click', savePrefModal);
 
     // 시청 완료 모달 이벤트
-    els.watchedModalBtn.addEventListener('click', () => openWatchedModal('search'));
+    if (els.watchedModalBtn) {
+        els.watchedModalBtn.addEventListener('click', () => openWatchedModal('search'));
+    }
     els.closeWatchedModalBtn.addEventListener('click', () => els.watchedModal.classList.remove('open'));
     els.watchedTabSearchBtn.addEventListener('click', () => switchWatchedTab('search'));
     els.watchedTabListBtn.addEventListener('click', () => switchWatchedTab('list'));
@@ -2937,7 +2950,9 @@
     });
 
     // 보고 싶은 영화 모달 이벤트
-    els.openWishlistModalBtn.addEventListener('click', openWishlistModal);
+    if (els.openWishlistModalBtn) {
+        els.openWishlistModalBtn.addEventListener('click', openWishlistModal);
+    }
     els.closeWishlistModalBtn.addEventListener('click', () => els.wishlistModal.classList.remove('open'));
     els.wishTabListBtn.addEventListener('click', () => switchWishTab('list'));
     els.wishTabSearchBtn.addEventListener('click', () => switchWishTab('search'));
@@ -3112,6 +3127,8 @@
                 openWishlistModal();
             } else if (act === 'open-watched') {
                 openWatchedModal('list');
+            } else if (act === 'open-watched-search') {
+                openWatchedModal('search');
             } else if (act === 'open-auth') {
                 openAuthModal();
             } else if (act === 'logout') {
