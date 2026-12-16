@@ -1,13 +1,13 @@
 :root {
-    --bg-canvas: #090b10;
-    --bg-surface: #121621;
-    --bg-elevated: #181e2c;
-    --bg-input: #0e121b;
-    --border-subtle: #242c3f;
-    --border-strong: #36415c;
+    --bg-canvas: transparent;
+    --bg-surface: rgba(18, 22, 33, 0.85);
+    --bg-elevated: rgba(24, 30, 44, 0.88);
+    --bg-input: rgba(14, 18, 27, 0.84);
+    --border-subtle: rgba(54, 65, 92, 0.55);
+    --border-strong: rgba(82, 98, 138, 0.72);
     --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
     --accent-crimson: #e11d48;
     --accent-crimson-hover: #be123c;
     --accent-amber: #f59e0b;
@@ -25,9 +25,14 @@
     padding: 0;
 }
 
+html,
+body {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
 body {
     font-family: 'Noto Sans KR', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--bg-canvas);
     color: var(--text-primary);
     line-height: 1.55;
     min-height: 100vh;
@@ -51,6 +56,7 @@ a:focus-visible {
     max-width: 1380px;
     margin: 0 auto;
     padding: 24px 20px 64px;
+    background: transparent;
 }
 
 .top-header {
@@ -59,8 +65,12 @@ a:focus-visible {
     justify-content: space-between;
     align-items: flex-start;
     gap: 16px;
-    padding-bottom: 20px;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 16px 20px;
+    background: var(--bg-surface);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     margin-bottom: 18px;
 }
 
@@ -498,6 +508,12 @@ a:focus-visible {
     align-items: center;
     gap: 12px;
     margin-bottom: 16px;
+    padding: 10px 16px;
+    background: var(--bg-surface);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     font-size: 0.9rem;
     color: var(--text-secondary);
 }
@@ -511,6 +527,8 @@ a:focus-visible {
 
 .movie-card {
     background: var(--bg-surface);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     overflow: hidden;
@@ -870,7 +888,9 @@ a:focus-visible {
 .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.8);
+    background: rgba(6, 9, 14, 0.62);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
     display: none;
     align-items: center;
     justify-content: center;
@@ -883,7 +903,9 @@ a:focus-visible {
 }
 
 .modal-card {
-    background: var(--bg-surface);
+    background: rgba(18, 22, 33, 0.94);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
     width: 100%;
@@ -896,6 +918,10 @@ a:focus-visible {
 
 .modal-card.auth-card {
     max-width: 430px;
+}
+
+.modal-card.account-card {
+    max-width: 780px;
 }
 
 .modal-header {
@@ -1230,6 +1256,15 @@ a:focus-visible {
 
 .account-inline-form .btn {
     flex-shrink: 0;
+}
+
+.account-pref-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
 }
 
 .account-section.danger-zone {

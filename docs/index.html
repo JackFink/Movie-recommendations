@@ -7,9 +7,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=6">
+    <link rel="stylesheet" href="./styles.css?v=7">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=6" defer></script>
+    <script src="./app.js?v=7" defer></script>
 </head>
 <body>
     <div class="page-shell">
@@ -35,17 +35,6 @@
                 <button type="button" id="serverToggleBtn" class="status-pill" aria-expanded="false">
                     <span class="status-dot" aria-hidden="true"></span>
                     <span id="serverStatusText">Docker 서버 확인 중...</span>
-                </button>
-
-                <button type="button" id="openPrefModalBtn" class="btn btn-accent-outline">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
-                        <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
-                        <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
-                        <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line>
-                    </svg>
-                    취향 · 장르 설정
-                    <span id="prefCountBadge" class="badge-count">기본</span>
                 </button>
 
                 <button type="button" id="openWishlistModalBtn" class="btn">
@@ -167,93 +156,7 @@
         <main id="movieContainer" aria-live="polite"></main>
     </div>
 
-    <!-- 1. 취향 · 장르 · 구독 OTT 설정 모달 -->
-    <div id="prefModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prefModalTitle">
-        <div class="modal-card">
-            <div class="modal-header">
-                <h2 id="prefModalTitle">추천 취향 · 선호 장르 · 구독 OTT 설정</h2>
-                <button type="button" id="closePrefModalBtn" class="btn">닫기</button>
-            </div>
-            <div class="modal-body">
-                <div class="pref-section">
-                    <div class="pref-title">1. 내가 구독 중인 OTT (다중 선택, 미선택 시 전체 영화 추천)</div>
-                    <div class="pref-desc">선택한 OTT에서 현재 한국 기준 스트리밍 중인 작품만 골라 맞춤 추천합니다.</div>
-                    <div id="prefOttChips" class="chip-group"></div>
-                </div>
-
-                <div class="pref-section">
-                    <div class="pref-title">2. 선호 장르 선택 (다중 선택 가능)</div>
-                    <div class="pref-desc">선택한 장르가 포함된 영화에 높은 추천 가중치가 부여됩니다.</div>
-                    <div id="prefGenreChips" class="chip-group"></div>
-                </div>
-
-                <div class="pref-section">
-                    <div class="pref-title">3. 추천에서 제외할 비선호 장르</div>
-                    <div class="pref-desc">선택한 장르가 포함된 영화는 추천 결과에서 완전히 제외됩니다.</div>
-                    <div id="exclGenreChips" class="chip-group"></div>
-                </div>
-
-                <div class="pref-section">
-                    <div class="pref-title">4. 추천 성향 (취향 스타일)</div>
-                    <div id="tasteModeChips" class="chip-group">
-                        <button type="button" class="chip active" data-mode="balanced">취향 · 인기 균형</button>
-                        <button type="button" class="chip" data-mode="acclaimed">고평점 · 작품성 명작</button>
-                        <button type="button" class="chip" data-mode="popular">대중 인기 트렌드</button>
-                        <button type="button" class="chip" data-mode="hidden_gem">숨은 명작 발굴</button>
-                        <button type="button" class="chip" data-mode="latest">최신 개봉작 중심</button>
-                    </div>
-                </div>
-
-                <div class="pref-section">
-                    <div class="pref-title">5. 선호 제작 국가 · 언어권 (다중 선택, 미선택 시 전체)</div>
-                    <div id="prefLangChips" class="chip-group">
-                        <button type="button" class="chip" data-lang="ko">한국 영화</button>
-                        <button type="button" class="chip" data-lang="en">할리우드 · 영미권</button>
-                        <button type="button" class="chip" data-lang="ja">일본 영화 · 애니</button>
-                        <button type="button" class="chip" data-lang="fr">프랑스</button>
-                        <button type="button" class="chip" data-lang="es">스페인어권</button>
-                        <button type="button" class="chip" data-lang="zh">중화권</button>
-                    </div>
-                </div>
-
-                <div class="pref-section">
-                    <div class="pref-title">6. 최소 평점 기준 및 목록 노출 설정</div>
-                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-top:8px;">
-                        <div class="field-group">
-                            <label for="prefMinRatingSelect">최소 TMDB 평점</label>
-                            <select id="prefMinRatingSelect" class="field-control">
-                                <option value="0">제한 없음 (전체)</option>
-                                <option value="6.0">★ 6.0 이상</option>
-                                <option value="7.0">★ 7.0 이상</option>
-                                <option value="7.5">★ 7.5 이상</option>
-                                <option value="8.0">★ 8.0 이상</option>
-                            </select>
-                        </div>
-                        <div class="field-group">
-                            <label for="prefYearFromInput">선호 시작 연도</label>
-                            <input type="number" id="prefYearFromInput" class="field-control" min="1950" max="2030" placeholder="전체">
-                        </div>
-                        <div class="field-group">
-                            <label for="prefYearToInput">선호 종료 연도</label>
-                            <input type="number" id="prefYearToInput" class="field-control" min="1950" max="2030" placeholder="전체">
-                        </div>
-                    </div>
-
-                    <label class="ost-toggle" style="margin-top:14px;">
-                        <input type="checkbox" id="prefExcludeWishlistCheck" checked>
-                        <span>'보고 싶은 영화'에 이미 담아둔 작품은 추천 10선에서 빼고 새로운 영화 추천받기</span>
-                    </label>
-                    <p id="learnedGenresNote" style="margin-top:10px; font-size:0.8rem; color:#a5b4fc;"></p>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" id="resetPrefBtn" class="btn">취향 초기화</button>
-                <button type="button" id="savePrefBtn" class="btn btn-primary">취향 저장 및 맞춤 추천 받기</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- 2. 시청 완료 목록 & 영화 검색·선택 추가 모달 -->
+    <!-- 1. 시청 완료 목록 & 영화 검색·선택 추가 모달 -->
     <div id="watchedModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="watchedModalTitle">
         <div class="modal-card">
             <div class="modal-header">
@@ -372,11 +275,11 @@
         </div>
     </div>
 
-    <!-- 5. 내 계정 관리 (닉네임 · 비밀번호 · 회원 탈퇴) 모달 -->
+    <!-- 4. 내 계정 · 추천 취향 통합 관리 모달 (단일 스크롤) -->
     <div id="accountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
-        <div class="modal-card auth-card">
+        <div class="modal-card account-card">
             <div class="modal-header">
-                <h2 id="accountModalTitle">내 계정 관리</h2>
+                <h2 id="accountModalTitle">내 계정 · 추천 취향 설정</h2>
                 <button type="button" id="closeAccountModalBtn" class="btn">닫기</button>
             </div>
             <div class="modal-body account-modal-body">
@@ -413,6 +316,91 @@
                     <p id="accountVisibilityDesc" class="auth-helper">
                         영화마다 '이 리뷰 공개하기' 체크 여부에 따라 공개/비공개를 개별 적용합니다.
                     </p>
+                </section>
+
+                <section id="accountPrefSection" class="account-section" aria-labelledby="accountPrefHeading">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                        <h3 id="accountPrefHeading">추천 취향 · 선호 장르 · 구독 OTT 설정</h3>
+                        <span id="prefCountBadge" class="account-badge ok">기본</span>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">1. 내가 구독 중인 OTT (다중 선택, 미선택 시 전체 영화 추천)</div>
+                        <div class="pref-desc">선택한 OTT에서 현재 한국 기준 스트리밍 중인 작품만 골라 맞춤 추천합니다.</div>
+                        <div id="prefOttChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">2. 선호 장르 선택 (다중 선택 가능)</div>
+                        <div class="pref-desc">선택한 장르가 포함된 영화에 높은 추천 가중치가 부여됩니다.</div>
+                        <div id="prefGenreChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">3. 추천에서 제외할 비선호 장르</div>
+                        <div class="pref-desc">선택한 장르가 포함된 영화는 추천 결과에서 완전히 제외됩니다.</div>
+                        <div id="exclGenreChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">4. 추천 성향 (취향 스타일)</div>
+                        <div id="tasteModeChips" class="chip-group">
+                            <button type="button" class="chip active" data-mode="balanced">취향 · 인기 균형</button>
+                            <button type="button" class="chip" data-mode="acclaimed">고평점 · 작품성 명작</button>
+                            <button type="button" class="chip" data-mode="popular">대중 인기 트렌드</button>
+                            <button type="button" class="chip" data-mode="hidden_gem">숨은 명작 발굴</button>
+                            <button type="button" class="chip" data-mode="latest">최신 개봉작 중심</button>
+                        </div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">5. 선호 제작 국가 · 언어권 (다중 선택, 미선택 시 전체)</div>
+                        <div id="prefLangChips" class="chip-group">
+                            <button type="button" class="chip" data-lang="ko">한국 영화</button>
+                            <button type="button" class="chip" data-lang="en">할리우드 · 영미권</button>
+                            <button type="button" class="chip" data-lang="ja">일본 영화 · 애니</button>
+                            <button type="button" class="chip" data-lang="fr">프랑스</button>
+                            <button type="button" class="chip" data-lang="es">스페인어권</button>
+                            <button type="button" class="chip" data-lang="zh">중화권</button>
+                        </div>
+                    </div>
+
+                    <div class="pref-section" style="margin-bottom:0;border-bottom:0;padding-bottom:4px;">
+                        <div class="pref-title">6. 최소 평점 기준 및 목록 노출 설정</div>
+                        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:8px;">
+                            <div class="field-group">
+                                <label for="prefMinRatingSelect">최소 TMDB 평점</label>
+                                <select id="prefMinRatingSelect" class="field-control">
+                                    <option value="0">제한 없음 (전체)</option>
+                                    <option value="6.0">★ 6.0 이상</option>
+                                    <option value="7.0">★ 7.0 이상</option>
+                                    <option value="7.5">★ 7.5 이상</option>
+                                    <option value="8.0">★ 8.0 이상</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="prefYearFromInput">선호 시작 연도</label>
+                                <input type="number" id="prefYearFromInput" class="field-control" min="1950" max="2030" placeholder="전체">
+                            </div>
+                            <div class="field-group">
+                                <label for="prefYearToInput">선호 종료 연도</label>
+                                <input type="number" id="prefYearToInput" class="field-control" min="1950" max="2030" placeholder="전체">
+                            </div>
+                        </div>
+
+                        <label class="ost-toggle" style="margin-top:12px;">
+                            <input type="checkbox" id="prefExcludeWishlistCheck" checked>
+                            <span>'보고 싶은 영화'에 이미 담아둔 작품은 추천 10선에서 빼고 새로운 영화 추천받기</span>
+                        </label>
+                        <p id="learnedGenresNote" style="margin-top:8px; font-size:0.8rem; color:#a5b4fc;"></p>
+                    </div>
+
+                    <div id="accountPrefAlert" class="auth-alert" role="alert"></div>
+
+                    <div class="account-pref-actions">
+                        <button type="button" id="resetPrefBtn" class="btn">취향 초기화</button>
+                        <button type="button" id="savePrefBtn" class="btn btn-primary">취향 설정 저장</button>
+                    </div>
                 </section>
 
                 <section class="account-section" aria-labelledby="accountPwHeading">

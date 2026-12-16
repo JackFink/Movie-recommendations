@@ -680,3 +680,25 @@ def test_person_filmography_director_actor_sorting_and_cache(client, monkeypatch
     f_latest = client.get("/api/people/99/filmography?role=director&sort=latest", headers=guest_hdr).get_json()
     assert f_latest["directed"][0]["id"] == 102
     assert person_calls["count"] == 1
+
+
+def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
+    html = client.get("/").data.decode("utf-8")
+    css = client.get("/styles.css").data.decode("utf-8")
+    js = client.get("/app.js").data.decode("utf-8")
+
+    # 1) 독립 취향 모달/상단 취향 버튼 제거 및 계정 설정창 내부 단일 스크롤 통합 확인
+    assert 'id="prefModal"' not in html
+    assert 'id="openPrefModalBtn"' not in html
+    acc_idx = html.index('id="accountModal"')
+    pref_sec_idx = html.index('id="accountPrefSection"')
+    pw_form_idx = html.index('id="accountPasswordForm"')
+    assert acc_idx < pref_sec_idx < pw_form_idx
+
+    # 2) 웹페이지 전체 바탕 투명(transparent) 적용 확인
+    assert "--bg-canvas: transparent;" in css
+    assert "background: transparent !important;" in css
+
+    # 3) 비로그인 시 로그인 유도 및 스크롤 포커스 로직 포함 확인
+    assert "pendingOpenPrefAfterLogin" in js
+    assert "scrollToPrefs" in js

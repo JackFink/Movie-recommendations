@@ -88,6 +88,7 @@
         personActiveTab: 'acted',
         personSort: 'popularity',
         returnToPerson: null,
+        pendingOpenPrefAfterLogin: false,
     };
 
     const els = {
@@ -109,7 +110,6 @@
         ottExcludeWatchedWrap: document.getElementById('ottExcludeWatchedWrap'),
         ottExcludeWatchedCheck: document.getElementById('ottExcludeWatchedCheck'),
 
-        openPrefModalBtn: document.getElementById('openPrefModalBtn'),
         bannerOpenPrefBtn: document.getElementById('bannerOpenPrefBtn'),
         prefCountBadge: document.getElementById('prefCountBadge'),
         tasteSummaryContent: document.getElementById('tasteSummaryContent'),
@@ -127,9 +127,9 @@
         resultsSummary: document.getElementById('resultsSummary'),
         movieContainer: document.getElementById('movieContainer'),
 
-        // 취향 모달
-        prefModal: document.getElementById('prefModal'),
-        closePrefModalBtn: document.getElementById('closePrefModalBtn'),
+        // 계정 설정창 내 통합 추천 취향 컨트롤
+        accountPrefSection: document.getElementById('accountPrefSection'),
+        accountPrefAlert: document.getElementById('accountPrefAlert'),
         prefOttChips: document.getElementById('prefOttChips'),
         prefGenreChips: document.getElementById('prefGenreChips'),
         exclGenreChips: document.getElementById('exclGenreChips'),
@@ -291,15 +291,15 @@
                 ? `<img class="user-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
                 : `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
             els.authActionArea.innerHTML = `
-                <button type="button" id="userChipBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 관리 열기)">
+                <button type="button" id="userChipBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 · 취향 설정 열기)">
                     ${avatarHtml}
                     <span>${escapeHtml(name)}</span>
                 </button>
-                <button type="button" id="openAccountModalBtn" class="btn">계정 관리</button>
+                <button type="button" id="openAccountModalBtn" class="btn btn-accent-outline">계정 · 취향 설정</button>
                 <button type="button" id="logoutBtn" class="btn">로그아웃</button>
             `;
-            document.getElementById('userChipBtn').addEventListener('click', openAccountModal);
-            document.getElementById('openAccountModalBtn').addEventListener('click', openAccountModal);
+            document.getElementById('userChipBtn').addEventListener('click', () => openAccountModal());
+            document.getElementById('openAccountModalBtn').addEventListener('click', () => openAccountModal());
             document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         } else {
             els.authActionArea.innerHTML = `
@@ -327,6 +327,17 @@
         }
         els.accountAlertBox.className = `auth-alert ${kind}`;
         els.accountAlertBox.textContent = message;
+    }
+
+    function setAccountPrefAlert(message, kind = 'error') {
+        if (!els.accountPrefAlert) return;
+        if (!message) {
+            els.accountPrefAlert.className = 'auth-alert';
+            els.accountPrefAlert.textContent = '';
+            return;
+        }
+        els.accountPrefAlert.className = `auth-alert ${kind}`;
+        els.accountPrefAlert.textContent = message;
     }
 
     const VISIBILITY_DESCRIPTIONS = {
@@ -405,14 +416,31 @@
         }
     }
 
-    function openAccountModal() {
+    async function openAccountModal(options = {}) {
+        const wantScrollToPrefs = Boolean(options && options.scrollToPrefs);
         if (!state.currentUser) {
-            openAuthModal();
+            state.pendingOpenPrefAfterLogin = wantScrollToPrefs;
+            await openAuthModal();
+            if (wantScrollToPrefs) {
+                setAuthAlert('추천 취향 설정은 로그인 후 계정 설정창에서 이용할 수 있습니다.', 'success');
+            }
             return;
         }
         setAccountAlert('');
+        setAccountPrefAlert('');
+        await loadPreferences();
+        syncDraftPrefsFromState();
         populateAccountModal();
         els.accountModal.classList.add('open');
+
+        const modalBody = els.accountModal.querySelector('.modal-body');
+        if (wantScrollToPrefs && els.accountPrefSection) {
+            requestAnimationFrame(() => {
+                els.accountPrefSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+        } else if (modalBody) {
+            modalBody.scrollTop = 0;
+        }
     }
 
     function switchAuthTab(mode) {
@@ -438,6 +466,10 @@
         setAuthAlert('');
         await loadPreferences();
         await refreshCurrentMainView();
+        if (state.pendingOpenPrefAfterLogin) {
+            state.pendingOpenPrefAfterLogin = false;
+            await openAccountModal({ scrollToPrefs: true });
+        }
     }
 
     async function handleLogout() {
@@ -698,8 +730,7 @@
         }
     }
 
-    async function openPrefModal() {
-        await loadPreferences();
+    function syncDraftPrefsFromState() {
         state.draftPrefs = {
             preferred_genres: [...(state.prefs.preferred_genres || [])],
             excluded_genres: [...(state.prefs.excluded_genres || [])],
@@ -712,10 +743,12 @@
             exclude_wishlist: state.prefs.exclude_wishlist !== false,
         };
         renderPrefModalControls();
-        els.prefModal.classList.add('open');
     }
 
     async function savePrefModal() {
+        if (!state.draftPrefs) {
+            syncDraftPrefsFromState();
+        }
         const d = state.draftPrefs;
         d.min_rating = Number(els.prefMinRatingSelect.value || 0);
         d.year_from = els.prefYearFromInput.value.trim() || null;
@@ -723,6 +756,7 @@
         d.exclude_wishlist = els.prefExcludeWishlistCheck.checked;
 
         els.savePrefBtn.disabled = true;
+        setAccountPrefAlert('');
         try {
             const saved = await apiFetch('/api/preferences', {
                 method: 'POST',
@@ -734,10 +768,11 @@
             els.yearFromInput.value = state.prefs.year_from || '';
             els.yearToInput.value = state.prefs.year_to || '';
             renderTasteSummaryBanner();
-            els.prefModal.classList.remove('open');
+            syncDraftPrefsFromState();
+            setAccountPrefAlert('추천 취향 및 구독 OTT 설정이 저장되어 추천 목록에 반영되었습니다.', 'success');
             await switchMainView('recommend');
         } catch (err) {
-            alert('취향 설정 저장 중 서버 통신 오류가 발생했습니다.');
+            setAccountPrefAlert(err.message || '취향 설정 저장 중 서버 통신 오류가 발생했습니다.', 'error');
         } finally {
             els.savePrefBtn.disabled = false;
         }
@@ -2077,10 +2112,8 @@
         }
     });
 
-    // 취향 모달 이벤트
-    els.openPrefModalBtn.addEventListener('click', openPrefModal);
-    els.bannerOpenPrefBtn.addEventListener('click', openPrefModal);
-    els.closePrefModalBtn.addEventListener('click', () => els.prefModal.classList.remove('open'));
+    // 통합 계정·취향 설정 컨트롤 이벤트
+    els.bannerOpenPrefBtn.addEventListener('click', () => openAccountModal({ scrollToPrefs: true }));
 
     els.prefOttChips.addEventListener('click', (e) => {
         const btn = e.target.closest('.chip');
@@ -2682,7 +2715,7 @@
     els.closePersonModalBtn.addEventListener('click', () => els.personFilmographyModal.classList.remove('open'));
     els.closeDetailModalBtn.addEventListener('click', () => els.movieDetailModal.classList.remove('open'));
     els.closeVideoModalBtn.addEventListener('click', closeVideoModal);
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => {
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
@@ -2693,7 +2726,7 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeVideoModal();
-            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => m.classList.remove('open'));
+            [els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => m.classList.remove('open'));
         }
     });
 
