@@ -221,6 +221,18 @@ def init_db():
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS kr_theatrical_releases (
+            movie_id INTEGER PRIMARY KEY,
+            kr_release_date TEXT,
+            release_type INTEGER,
+            certification TEXT,
+            release_note TEXT,
+            checked INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_kr_theatrical_date ON kr_theatrical_releases (kr_release_date)",
+        """
         CREATE TABLE IF NOT EXISTS collector_status (
             id INTEGER PRIMARY KEY,
             last_run_at TEXT,
@@ -495,6 +507,157 @@ def query_ott_popular_movies(provider_id, owner_key=None, exclude_watched=True, 
         LEFT JOIN media_cache mc ON mc.movie_id = m.id
         WHERE {where_sql}
         ORDER BY mop.rank_order ASC, m.popularity DESC
+        LIMIT {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(params))
+        rows = [dict(r) for r in cur.fetchall()]
+
+    for r in rows:
+        try:
+            r["genre_ids"] = json.loads(r.pop("genre_ids_json", "[]"))
+        except (TypeError, ValueError):
+            r["genre_ids"] = []
+    return rows
+
+
+# -------------------------
+# 한국 상영관 개봉예정작 및 극장 개봉일 캐시
+# -------------------------
+
+def seed_preliminary_kr_dates(movies):
+    """region=KR 목록 응답의 한국 개봉일을 초기 시드(checked=0)로 적재합니다."""
+    if not movies:
+        return 0
+    p = _ph()
+    now = _now_iso()
+    sql = f"""
+        INSERT INTO kr_theatrical_releases (
+            movie_id, kr_release_date, release_type, certification, release_note, checked, updated_at
+        )
+        VALUES ({p}, {p}, 3, '', '', 0, {p})
+        ON CONFLICT (movie_id) DO UPDATE SET
+            kr_release_date = CASE
+                WHEN kr_theatrical_releases.checked = 0 AND EXCLUDED.kr_release_date <> ''
+                THEN EXCLUDED.kr_release_date
+                ELSE kr_theatrical_releases.kr_release_date
+            END,
+            updated_at = EXCLUDED.updated_at
+    """
+    cnt = 0
+    with get_conn() as conn:
+        cur = conn.cursor()
+        for m in movies:
+            mid = m.get("id")
+            rdate = (m.get("release_date") or "").strip()[:10]
+            if not mid or not rdate:
+                continue
+            cur.execute(sql, (int(mid), rdate, now))
+            cnt += 1
+    return cnt
+
+
+def save_kr_theatrical_release(movie_id, info):
+    """상세 조회된 한국 상영관 정식·제한 개봉일(type 2,3)과 관람등급을 영구 캐싱합니다."""
+    p = _ph()
+    now = _now_iso()
+    kr_date = (info or {}).get("kr_release_date")
+    rel_type = (info or {}).get("release_type")
+    cert = (info or {}).get("certification") or ""
+    note = (info or {}).get("release_note") or ""
+
+    sql = f"""
+        INSERT INTO kr_theatrical_releases (
+            movie_id, kr_release_date, release_type, certification, release_note, checked, updated_at
+        )
+        VALUES ({p}, {p}, {p}, {p}, {p}, 1, {p})
+        ON CONFLICT (movie_id) DO UPDATE SET
+            kr_release_date = COALESCE(EXCLUDED.kr_release_date, kr_theatrical_releases.kr_release_date),
+            release_type = COALESCE(EXCLUDED.release_type, kr_theatrical_releases.release_type),
+            certification = CASE WHEN EXCLUDED.certification <> '' THEN EXCLUDED.certification ELSE kr_theatrical_releases.certification END,
+            release_note = CASE WHEN EXCLUDED.release_note <> '' THEN EXCLUDED.release_note ELSE kr_theatrical_releases.release_note END,
+            checked = 1,
+            updated_at = EXCLUDED.updated_at
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (int(movie_id), kr_date, rel_type, cert, note, now))
+
+
+def get_kr_theatrical_map(movie_ids):
+    clean_ids = sorted({int(mid) for mid in (movie_ids or []) if str(mid).isdigit()})
+    if not clean_ids:
+        return {}
+    p = _ph()
+    placeholders = ", ".join([p] * len(clean_ids))
+    sql = f"""
+        SELECT movie_id, kr_release_date, release_type, certification, release_note, checked
+        FROM kr_theatrical_releases
+        WHERE movie_id IN ({placeholders})
+    """
+    result = {}
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(clean_ids))
+        for r in cur.fetchall():
+            result[int(r["movie_id"])] = dict(r)
+    return result
+
+
+def query_upcoming_movies(
+    today_iso,
+    genre_id=None,
+    owner_key=None,
+    exclude_watched=True,
+    sort_by="date",
+    limit=12,
+):
+    p = _ph()
+    joins = [
+        "INNER JOIN kr_theatrical_releases kr ON kr.movie_id = m.id",
+        "LEFT JOIN media_cache mc ON mc.movie_id = m.id",
+    ]
+    wheres = [
+        "kr.kr_release_date IS NOT NULL",
+        f"kr.kr_release_date >= {p}",
+    ]
+    params = [str(today_iso)]
+
+    if genre_id and str(genre_id) != "all":
+        joins.append("INNER JOIN movie_genres mg ON mg.movie_id = m.id")
+        wheres.append(f"mg.genre_id = {p}")
+        params.append(int(genre_id))
+
+    if exclude_watched and owner_key:
+        wheres.append(
+            f"m.id NOT IN (SELECT movie_id FROM watched_movies WHERE client_id = {p})"
+        )
+        params.append(str(owner_key))
+
+    order_sql = (
+        "ORDER BY m.popularity DESC, kr.kr_release_date ASC"
+        if sort_by == "popularity"
+        else "ORDER BY kr.kr_release_date ASC, m.popularity DESC"
+    )
+    where_sql = " AND ".join(wheres)
+    join_sql = " ".join(joins)
+    params.append(int(limit))
+
+    sql = f"""
+        SELECT
+            m.id, m.title, m.original_title, m.original_language, m.overview,
+            m.poster_path, m.backdrop_path, m.release_date, m.release_year,
+            m.popularity, m.vote_average, m.vote_count, m.genre_ids_json,
+            kr.kr_release_date, kr.release_type AS kr_release_type,
+            kr.certification AS kr_certification, kr.release_note AS kr_release_note,
+            kr.checked AS kr_checked,
+            mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
+            mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
+        FROM movies m
+        {join_sql}
+        WHERE {where_sql}
+        {order_sql}
         LIMIT {p}
     """
     with get_conn() as conn:
@@ -1461,6 +1624,8 @@ def get_datacenter_stats():
         wish_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM movie_ott_providers")
         ott_links_cnt = cur.fetchone()["cnt"]
+        cur.execute("SELECT COUNT(*) AS cnt FROM kr_theatrical_releases WHERE kr_release_date IS NOT NULL")
+        theatrical_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM api_query_cache")
         query_cache_cnt = cur.fetchone()["cnt"]
         cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE trailer_checked = 1")
@@ -1476,6 +1641,7 @@ def get_datacenter_stats():
         "users_count": int(users_cnt),
         "wishlist_total": int(wish_cnt),
         "ott_movie_links": int(ott_links_cnt),
+        "kr_theatrical_cached": int(theatrical_cnt),
         "cached_queries": int(query_cache_cnt),
         "cached_trailers": int(trailer_cnt),
         "cached_osts": int(ost_cnt),

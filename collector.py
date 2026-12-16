@@ -1,6 +1,7 @@
 import os
 import time
 import logging
+from datetime import date
 from dotenv import load_dotenv
 
 import db
@@ -10,6 +11,9 @@ from tmdb_api_client import (
     get_genres,
     get_kr_ott_providers,
     get_popular_movies,
+    get_kr_upcoming_movies,
+    discover_kr_upcoming_theatrical,
+    get_movie_kr_theatrical_info,
     discover_movies,
     get_movie_trailer,
 )
@@ -35,11 +39,13 @@ def wait_for_db(max_retries=20, delay=2):
     return False
 
 
-def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=45):
+def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=55):
     if not get_tmdb_api_key():
         logger.warning("TMDB_API_KEY가 설정되지 않아 수집 주기를 건너뜁니다.")
         db.update_collector_status(0, "skipped_missing_tmdb_key")
         return 0
+
+    today_iso = date.today().isoformat()
 
     genres = get_genres()
     if genres:
@@ -64,9 +70,9 @@ def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=45):
         synced = db.upsert_movies(movies)
         total_movies += synced
         collected_ids.extend(m["id"] for m in movies if m.get("id"))
-        time.sleep(0.12)
+        time.sleep(0.1)
 
-    # 3. 한국 7대 OTT 플랫폼별 실시간 인기 TOP 20 수집 및 매핑 적재
+    # 3. 한국 7대 OTT 플랫폼별 실시간 인기 TOP 20 수집
     ott_synced_links = 0
     for ott in db.KR_MAJOR_OTTS:
         pid = ott["id"]
@@ -82,19 +88,39 @@ def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=45):
             db.upsert_movies(results)
             linked = db.upsert_movie_ott_links(pid, results, start_rank=1)
             ott_synced_links += linked
-            collected_ids.extend(m["id"] for m in results[:8] if m.get("id"))
-        time.sleep(0.12)
+            collected_ids.extend(m["id"] for m in results[:6] if m.get("id"))
+        time.sleep(0.1)
 
-    # 4. 중복 제거 후 상위 영화 공식 예고편 사전 캐싱 (이미 캐시된 항목은 건너뜀)
-    seen = set()
-    unique_ids = []
-    for mid in collected_ids:
-        if mid not in seen:
-            seen.add(mid)
-            unique_ids.append(mid)
+    # 4. 대한민국 상영관 개봉예정작 수집 및 상세 극장 개봉일·관람등급 사전 캐싱
+    upcoming_ids = []
+    up_basic = get_kr_upcoming_movies(page=1)
+    if up_basic:
+        db.upsert_movies(up_basic)
+        db.seed_preliminary_kr_dates(up_basic)
+        upcoming_ids.extend(m["id"] for m in up_basic if m.get("id"))
 
+    for smode in ("date", "popularity"):
+        up_disc = discover_kr_upcoming_theatrical(sort_mode=smode, page=1).get("results", [])
+        if up_disc:
+            db.upsert_movies(up_disc)
+            db.seed_preliminary_kr_dates(up_disc)
+            upcoming_ids.extend(m["id"] for m in up_disc if m.get("id"))
+
+    unique_upcoming = list(dict.fromkeys(upcoming_ids))
+    existing_kr_map = db.get_kr_theatrical_map(unique_upcoming)
+    kr_detail_fetched = 0
+    for mid in unique_upcoming[:30]:
+        if existing_kr_map.get(mid, {}).get("checked"):
+            continue
+        info = get_movie_kr_theatrical_info(mid, today_iso=today_iso)
+        db.save_kr_theatrical_release(mid, info)
+        kr_detail_fetched += 1
+        time.sleep(0.08)
+
+    # 개봉예정작도 예고편 사전 캐싱 우선순위에 포함
+    priority_ids = list(dict.fromkeys(unique_upcoming[:20] + collected_ids))
     prefetched = 0
-    for mid in unique_ids[:prefetch_trailers_limit]:
+    for mid in priority_ids[:prefetch_trailers_limit]:
         cached = db.get_media_cache(mid)
         if cached and cached.get("trailer_checked"):
             continue
@@ -105,9 +131,10 @@ def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=45):
 
     db.update_collector_status(total_movies, "ok")
     logger.info(
-        "수집 완료: 인기 영화 %s건, 한국 7대 OTT 매핑 %s건, 신규 예고편 %s건 캐싱",
+        "수집 완료: 인기 %s건, OTT 매핑 %s건, 한국 상영관 개봉일 신규 %s건, 예고편 신규 %s건",
         total_movies,
         ott_synced_links,
+        kr_detail_fetched,
         prefetched,
     )
     return total_movies

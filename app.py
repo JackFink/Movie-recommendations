@@ -1,5 +1,7 @@
 import os
 import logging
+from datetime import date
+from urllib.parse import quote
 from flask import Flask, request, jsonify, send_from_directory, send_file, abort
 from flask_cors import CORS
 
@@ -13,6 +15,9 @@ from tmdb_api_client import (
     get_genres,
     get_kr_ott_providers,
     get_popular_movies,
+    get_kr_upcoming_movies,
+    discover_kr_upcoming_theatrical,
+    get_movie_kr_theatrical_info,
     search_movies_tmdb,
     discover_movies,
     get_movie_trailer,
@@ -129,13 +134,81 @@ def _sync_guest_data_to_user(anon_client_id, user_id):
     }
 
 
-def _enrich_movie(movie, genre_map, ott_map=None, include_ost=True):
+def _format_kr_certification(raw_cert):
+    c = (raw_cert or "").strip().upper()
+    if not c:
+        return None
+    mapping = {
+        "ALL": "전체 관람가",
+        "전체": "전체 관람가",
+        "전체관람가": "전체 관람가",
+        "12": "12세 관람가",
+        "12세": "12세 관람가",
+        "12세이상관람가": "12세 관람가",
+        "15": "15세 관람가",
+        "15세": "15세 관람가",
+        "15세이상관람가": "15세 관람가",
+        "18": "청소년 관람불가",
+        "19": "청소년 관람불가",
+        "청소년관람불가": "청소년 관람불가",
+        "RESTRICTED": "제한상영가",
+    }
+    return mapping.get(c, raw_cert.strip())
+
+
+def _attach_theatrical_fields(movie, kr_info=None, today_dt=None):
+    today_obj = today_dt or date.today()
+    kr_date = (
+        (kr_info or {}).get("kr_release_date")
+        or movie.get("kr_release_date")
+        or ""
+    ).strip()[:10]
+    rel_type = (kr_info or {}).get("release_type") or movie.get("kr_release_type")
+    cert_raw = (kr_info or {}).get("certification") or movie.get("kr_certification") or ""
+    note = (kr_info or {}).get("release_note") or movie.get("kr_release_note") or ""
+
+    days_until = None
+    d_day_label = None
+    if len(kr_date) == 10:
+        try:
+            target_dt = date.fromisoformat(kr_date)
+            days_until = (target_dt - today_obj).days
+            if days_until == 0:
+                d_day_label = "오늘 극장 개봉 (D-Day)"
+            elif days_until > 0:
+                d_day_label = f"개봉 D-{days_until}"
+            elif -21 <= days_until < 0:
+                d_day_label = "현재 상영관 상영중"
+        except ValueError:
+            days_until = None
+
+    movie["kr_theatrical_date"] = kr_date or None
+    movie["kr_release_type_label"] = (
+        "제한 상영관 개봉" if rel_type == 2 else ("상영관 정식 개봉" if kr_date else None)
+    )
+    movie["certification_label"] = _format_kr_certification(cert_raw)
+    movie["kr_release_note"] = note or None
+    movie["days_until_release"] = days_until
+    movie["d_day_label"] = d_day_label
+    if days_until is not None and days_until >= -21:
+        movie["theater_booking_url"] = (
+            f"https://search.naver.com/search.naver?query={quote(movie['title'] + ' 상영시간표')}"
+        )
+    else:
+        movie["theater_booking_url"] = None
+    return movie
+
+
+def _enrich_movie(movie, genre_map, ott_map=None, kr_map=None, include_ost=True, today_dt=None):
     mid = movie["id"]
     movie["genre_names"] = [genre_map.get(gid, "기타") for gid in movie.get("genre_ids", [])]
 
     # 로컬 디스크 캐시 포스터 경로 부여
     movie["poster_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w500")
     movie["poster_small_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w200")
+
+    # 한국 상영관 개봉일·D-Day·관람등급 부여
+    _attach_theatrical_fields(movie, (kr_map or {}).get(mid), today_dt=today_dt)
 
     # OTT 제공 배지 매핑
     providers = []
@@ -592,6 +665,7 @@ def api_ott_popular():
 
     movie_ids = [r["id"] for r in rows]
     ott_map = db.get_ott_map_for_movies(movie_ids)
+    kr_map = db.get_kr_theatrical_map(movie_ids)
     watched_ids = db.get_watched_id_set(owner_key)
     wishlist_ids = db.get_wishlist_id_set(owner_key)
     providers_by_id = {p["id"]: p["name"] for p in db.fetch_ott_providers()}
@@ -599,7 +673,7 @@ def api_ott_popular():
 
     enriched = []
     for idx, r in enumerate(rows):
-        m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, include_ost=include_ost)
+        m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, kr_map=kr_map, include_ost=include_ost)
         m["is_watched"] = m["id"] in watched_ids
         m["is_wishlisted"] = m["id"] in wishlist_ids
         rank_num = r.get("rank_order") or (idx + 1)
@@ -611,6 +685,120 @@ def api_ott_popular():
             "provider_id": provider_id,
             "provider_name": ott_name,
             "exclude_watched": exclude_watched,
+            "count": len(enriched),
+            "watched_count": len(watched_ids),
+            "wishlist_count": len(wishlist_ids),
+            "movies": enriched,
+        }
+    )
+
+
+@app.route("/api/upcoming", methods=["GET", "OPTIONS"])
+def api_upcoming():
+    """대한민국 상영관 개봉예정작 목록과 극장 개봉예정일(D-Day)·관람등급을 캐시 우선 반환합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    today_obj = date.today()
+    today_iso = today_obj.isoformat()
+    sort_mode = "popularity" if request.args.get("sort") == "popularity" else "date"
+    genre_id = _parse_optional_int(request.args.get("genre_id"))
+    exclude_watched = request.args.get("exclude_watched", "true").lower() != "false"
+    include_ost = request.args.get("include_ost", "false").lower() == "true"
+    limit = min(max(_parse_optional_int(request.args.get("limit")) or 12, 1), 24)
+    owner_key = _resolve_owner_key()
+
+    _, genre_map = _ensure_genres_map()
+    prefs = db.get_user_preferences(owner_key)
+    pref_set = set(prefs.get("preferred_genres") or [])
+
+    rows = db.query_upcoming_movies(
+        today_iso=today_iso,
+        genre_id=genre_id,
+        owner_key=owner_key,
+        exclude_watched=exclude_watched,
+        sort_by=sort_mode,
+        limit=limit,
+    )
+
+    if len(rows) < limit and get_tmdb_api_key():
+        if not genre_id:
+            up_list = get_kr_upcoming_movies(page=1)
+            if up_list:
+                db.upsert_movies(up_list)
+                db.seed_preliminary_kr_dates(up_list)
+        for page in range(1, 3):
+            disc = discover_kr_upcoming_theatrical(
+                genre_id=genre_id,
+                sort_mode=sort_mode,
+                page=page,
+            )
+            items = disc.get("results", [])
+            if not items:
+                break
+            db.upsert_movies(items)
+            db.seed_preliminary_kr_dates(items)
+            rows = db.query_upcoming_movies(
+                today_iso=today_iso,
+                genre_id=genre_id,
+                owner_key=owner_key,
+                exclude_watched=exclude_watched,
+                sort_by=sort_mode,
+                limit=limit,
+            )
+            if len(rows) >= limit or page >= disc.get("total_pages", 1):
+                break
+
+    # 상영관 상세 개봉일·관람등급 영구 캐시 확인 (이미 checked=1이면 외부 API 호출 0회)
+    for r in rows:
+        mid = r["id"]
+        if r.get("kr_checked"):
+            db.record_api_metric("tmdb", hit=True)
+        elif get_tmdb_api_key():
+            info = get_movie_kr_theatrical_info(mid, today_iso=today_iso)
+            db.save_kr_theatrical_release(mid, info)
+            if info:
+                r["kr_release_date"] = info.get("kr_release_date") or r.get("kr_release_date")
+                r["kr_release_type"] = info.get("release_type")
+                r["kr_certification"] = info.get("certification")
+                r["kr_release_note"] = info.get("release_note")
+                r["kr_checked"] = 1
+
+    # 상세 확인 후 개봉일이 오늘 이전으로 보정된 항목 제외 및 재정렬
+    valid_rows = [r for r in rows if (r.get("kr_release_date") or "") >= today_iso]
+    if sort_mode == "popularity":
+        valid_rows.sort(key=lambda x: (-float(x.get("popularity") or 0.0), x.get("kr_release_date") or ""))
+    else:
+        valid_rows.sort(key=lambda x: (x.get("kr_release_date") or "", -float(x.get("popularity") or 0.0)))
+
+    movie_ids = [r["id"] for r in valid_rows]
+    ott_map = db.get_ott_map_for_movies(movie_ids)
+    watched_ids = db.get_watched_id_set(owner_key)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+
+    enriched = []
+    for r in valid_rows[:limit]:
+        m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, include_ost=include_ost, today_dt=today_obj)
+        m["is_watched"] = m["id"] in watched_ids
+        m["is_wishlisted"] = m["id"] in wishlist_ids
+
+        reasons = []
+        if m.get("d_day_label"):
+            reasons.append(m["d_day_label"])
+        matched_pref = [genre_map.get(g) for g in (m.get("genre_ids") or []) if g in pref_set and genre_map.get(g)]
+        if matched_pref:
+            reasons.append("선호 장르: " + "·".join(matched_pref[:2]))
+        elif m.get("kr_release_note"):
+            reasons.append(m["kr_release_note"])
+        m["match_reasons"] = reasons[:2]
+        enriched.append(m)
+
+    return jsonify(
+        {
+            "today": today_iso,
+            "sort": sort_mode,
+            "genre_id": genre_id or "all",
             "count": len(enriched),
             "watched_count": len(watched_ids),
             "wishlist_count": len(wishlist_ids),
@@ -825,7 +1013,11 @@ def api_recommendations():
         wishlist_ids=wishlist_ids,
     )[:limit]
 
-    enriched = [_enrich_movie(m, genre_map, ott_map=cand_ott_map, include_ost=include_ost) for m in ranked]
+    kr_map = db.get_kr_theatrical_map([m["id"] for m in ranked])
+    enriched = [
+        _enrich_movie(m, genre_map, ott_map=cand_ott_map, kr_map=kr_map, include_ost=include_ost)
+        for m in ranked
+    ]
 
     return jsonify(
         {

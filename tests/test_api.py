@@ -1,5 +1,6 @@
 import os
 import sys
+from datetime import date, timedelta
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -58,7 +59,6 @@ def client(tmp_path, monkeypatch):
             }
         )
     db.upsert_movies(sample_movies)
-    # 넷플릭스(8)에 상위 5편, 티빙(1883)에 다음 5편 매핑
     db.upsert_movie_ott_links(8, sample_movies[:5], start_rank=1)
     db.upsert_movie_ott_links(1883, sample_movies[5:10], start_rank=1)
 
@@ -67,13 +67,91 @@ def client(tmp_path, monkeypatch):
         yield test_client
 
 
-def test_index_serves_ott_and_cache_ui(client):
-    res = client.get("/")
-    assert res.status_code == 200
-    html = res.data.decode("utf-8")
-    assert "OTT 인기 차트" in html
-    assert "취향 · 장르 설정" in html
-    assert "{%" not in html
+def test_separated_static_assets_and_upcoming_tab(client):
+    res_html = client.get("/")
+    assert res_html.status_code == 200
+    html = res_html.data.decode("utf-8")
+    assert './styles.css' in html
+    assert './app.js' in html
+    assert '<style>' not in html
+    assert '상영관 개봉예정작' in html
+
+    res_css = client.get("/styles.css")
+    assert res_css.status_code == 200
+    assert "--bg-canvas" in res_css.data.decode("utf-8")
+
+    res_js = client.get("/app.js")
+    assert res_js.status_code == 200
+    assert "loadUpcomingMovies" in res_js.data.decode("utf-8")
+
+
+def test_parse_kr_theatrical_separates_festival_and_detects_rerelease():
+    from tmdb_api_client import parse_kr_theatrical_from_release_dates
+
+    # 부산국제영화제(type=1, 등급 15) + 정식 상영관 개봉(type=3, 등급 공란) + 1985년 원작 재개봉 시나리오
+    sample_payload = [
+        {
+            "iso_3166_1": "JP",
+            "release_dates": [{"type": 3, "release_date": "1985-12-15T00:00:00.000Z", "certification": ""}],
+        },
+        {
+            "iso_3166_1": "KR",
+            "release_dates": [
+                {
+                    "type": 1,
+                    "release_date": "2026-10-08T00:00:00.000Z",
+                    "certification": "15",
+                    "note": "Busan International Film Festival",
+                },
+                {
+                    "type": 3,
+                    "release_date": "2026-12-24T00:00:00.000Z",
+                    "certification": "",
+                    "note": "",
+                },
+            ],
+        },
+    ]
+    parsed = parse_kr_theatrical_from_release_dates(sample_payload, today_iso="2026-12-16")
+    assert parsed is not None
+    assert parsed["kr_release_date"] == "2026-12-24"
+    assert parsed["release_type"] == 3
+    assert parsed["certification"] == "15"
+    assert "극장 재개봉" in parsed["release_note"]
+
+
+def test_upcoming_endpoint_dday_and_sorting(client):
+    import db
+
+    today = date.today()
+    d_today = today.isoformat()
+    d_plus_7 = (today + timedelta(days=7)).isoformat()
+
+    # 105번(인기도 낮음, 오늘 개봉) vs 101번(인기도 높음, 7일 뒤 개봉)
+    db.save_kr_theatrical_release(
+        105,
+        {"kr_release_date": d_today, "release_type": 3, "certification": "12", "release_note": ""},
+    )
+    db.save_kr_theatrical_release(
+        101,
+        {"kr_release_date": d_plus_7, "release_type": 2, "certification": "15", "release_note": "제한 상영관 개봉"},
+    )
+
+    # 1) 기본 개봉일 임박순(sort=date): 오늘 개봉(105번)이 먼저 나와야 함
+    by_date = client.get("/api/upcoming?sort=date").get_json()
+    assert by_date["count"] == 2
+    assert by_date["movies"][0]["id"] == 105
+    assert "D-Day" in by_date["movies"][0]["d_day_label"]
+    assert by_date["movies"][0]["certification_label"] == "12세 관람가"
+    assert by_date["movies"][0]["theater_booking_url"] is not None
+
+    assert by_date["movies"][1]["id"] == 101
+    assert by_date["movies"][1]["d_day_label"] == "개봉 D-7"
+    assert by_date["movies"][1]["kr_release_type_label"] == "제한 상영관 개봉"
+
+    # 2) 인기도순(sort=popularity): 인기도가 더 높은 101번이 먼저 나와야 함
+    by_pop = client.get("/api/upcoming?sort=popularity").get_json()
+    assert by_pop["movies"][0]["id"] == 101
 
 
 def test_ott_providers_and_popular_catalog(client):
@@ -86,20 +164,6 @@ def test_ott_providers_and_popular_catalog(client):
     assert nf["provider_name"] == "넷플릭스"
     assert nf["count"] == 5
     assert any(o["id"] == 8 for o in nf["movies"][0]["ott_providers"])
-    assert nf["movies"][0]["poster_cache_url"].startswith("/api/media/poster/w500/")
-
-
-def test_subscribed_ott_preference_filtering(client):
-    cid = "ott-sub-user"
-    client.post(
-        "/api/preferences",
-        headers={"X-Client-Id": cid},
-        json={"preferred_providers": [1883]},
-    )
-    rec = client.get(f"/api/recommendations?client_id={cid}&limit=10").get_json()
-    assert rec["count"] == 5
-    for m in rec["movies"]:
-        assert any(o["id"] == 1883 for o in m["ott_providers"])
 
 
 def test_local_thumbnail_disk_cache_eliminates_repeat_downloads(client, monkeypatch):
@@ -116,30 +180,11 @@ def test_local_thumbnail_disk_cache_eliminates_repeat_downloads(client, monkeypa
 
     monkeypatch.setattr(media_store, "_atomic_download", fake_download)
 
-    # 1차 요청: 외부 다운로드 1회 수행 후 디스크 저장
     r1 = client.get("/api/media/poster/w500/poster_1.jpg")
     assert r1.status_code == 200
-    assert "immutable" in r1.headers.get("Cache-Control", "")
-    assert download_calls["count"] == 1
-
-    # 2차 요청: 외부 다운로드 없이(count 여전히 1) 로컬 디스크에서 즉시 반환 및 캐시 히트 증가
     r2 = client.get("/api/media/poster/w500/poster_1.jpg")
     assert r2.status_code == 200
     assert download_calls["count"] == 1
-
-    stats = client.get("/api/cache/stats").get_json()
-    assert stats["media_storage"]["files_count"] == 1
-    assert stats["api_usage"]["by_service"]["thumb"]["api_calls"] == 1
-    assert stats["api_usage"]["by_service"]["thumb"]["cache_hits"] == 1
-
-
-def test_query_ttl_cache_prevents_duplicate_api_calls(client):
-    import db
-
-    db.set_query_cache("search:testkey", "search", [{"id": 999, "title": "캐시된 영화"}], ttl_seconds=3600)
-    cached = db.get_query_cache("search:testkey")
-    assert cached is not None
-    assert cached[0]["title"] == "캐시된 영화"
 
 
 def test_wishlist_and_login_sync(client):

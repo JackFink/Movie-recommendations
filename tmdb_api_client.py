@@ -149,6 +149,184 @@ def get_popular_movies(page=1, language="ko-KR"):
         return []
 
 
+def get_kr_upcoming_movies(page=1, language="ko-KR"):
+    """대한민국(region=KR) 상영관 개봉예정작 목록을 조회합니다 (12시간 쿼리 캐시 적용)."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return []
+
+    today_str = date.today().isoformat()
+    cache_key = f"upcoming:KR:{language}:{today_str}:p{int(page)}"
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
+
+    endpoint = f"{BASE_URL}/movie/upcoming"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "region": "KR",
+        "page": int(page),
+    }
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        results = response.json().get("results", [])
+        if results:
+            db.set_query_cache(cache_key, "upcoming_kr", results, ttl_seconds=43200)
+        return results
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("한국 개봉예정작 조회 오류 (page=%s, status=%s)", page, status)
+        return []
+
+
+def discover_kr_upcoming_theatrical(genre_id=None, sort_mode="date", page=1, language="ko-KR"):
+    """대한민국 상영관(with_release_type=2|3) 개봉예정작을 오늘 이후 기준으로 탐색·캐싱합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return {"results": [], "page": page, "total_pages": 0}
+
+    today_str = date.today().isoformat()
+    sort_by = "release_date.asc" if sort_mode == "date" else "popularity.desc"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "region": "KR",
+        "release_date.gte": today_str,
+        "with_release_type": "2|3",
+        "sort_by": sort_by,
+        "include_adult": "false",
+        "include_video": "false",
+        "page": int(page),
+    }
+    if genre_id and str(genre_id) != "all":
+        params["with_genres"] = str(genre_id)
+
+    cache_key = _make_cache_key(f"discover_kr_upcoming:{today_str}", params)
+    cached = db.get_query_cache(cache_key)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+        return cached
+
+    endpoint = f"{BASE_URL}/discover/movie"
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+        payload = {
+            "results": data.get("results", []),
+            "page": data.get("page", page),
+            "total_pages": data.get("total_pages", 0),
+        }
+        if payload["results"]:
+            db.set_query_cache(cache_key, "discover_upcoming_kr", payload, ttl_seconds=43200)
+        return payload
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.error("한국 상영관 예정작 Discover 오류 (status=%s)", status)
+        return {"results": [], "page": page, "total_pages": 0}
+
+
+def parse_kr_theatrical_from_release_dates(results_list, today_iso=None):
+    """TMDB /release_dates 응답 배열에서 한국 상영관(type 2, 3) 개봉일·관람등급·재개봉 여부를 추출합니다."""
+    today_str = today_iso or date.today().isoformat()
+    earliest_global_year = None
+    kr_entries = []
+
+    for country_block in results_list or []:
+        iso = country_block.get("iso_3166_1")
+        entries = country_block.get("release_dates") or []
+        for entry in entries:
+            d_str = (entry.get("release_date") or "")[:10]
+            if len(d_str) >= 4 and d_str[:4].isdigit():
+                yr = int(d_str[:4])
+                if earliest_global_year is None or yr < earliest_global_year:
+                    earliest_global_year = yr
+        if iso == "KR":
+            kr_entries.extend(entries)
+
+    if not kr_entries:
+        return None
+
+    # 관람등급 폴백 (영화제 type=1 항목에만 등급이 먼저 기재된 경우 대응)
+    fallback_cert = ""
+    premiere_note = ""
+    for e in kr_entries:
+        c = (e.get("certification") or "").strip()
+        if c and not fallback_cert:
+            fallback_cert = c
+        if e.get("type") == 1 and (e.get("note") or "").strip() and not premiere_note:
+            premiere_note = (e.get("note") or "").strip()
+
+    theatrical = []
+    for e in kr_entries:
+        rtype = e.get("type")
+        d_str = (e.get("release_date") or "")[:10]
+        if rtype in (2, 3) and len(d_str) == 10:
+            theatrical.append(
+                {
+                    "date": d_str,
+                    "type": int(rtype),
+                    "cert": (e.get("certification") or "").strip(),
+                    "note": (e.get("note") or "").strip(),
+                }
+            )
+
+    if not theatrical:
+        return None
+
+    upcoming_theatrical = [t for t in theatrical if t["date"] >= today_str]
+    if upcoming_theatrical:
+        # 곧 다가오는 상영관 개봉일 최우선 (동일 날짜면 정식 개봉 type=3 우선)
+        upcoming_theatrical.sort(key=lambda t: (t["date"], 0 if t["type"] == 3 else 1))
+        chosen = upcoming_theatrical[0]
+    else:
+        # 기개봉작은 가장 최근 상영관 개봉일 선택
+        theatrical.sort(key=lambda t: (t["date"], 1 if t["type"] == 3 else 0), reverse=True)
+        chosen = theatrical[0]
+
+    cert = chosen["cert"] or fallback_cert
+    notes = []
+    if earliest_global_year and chosen["date"][:4].isdigit():
+        if int(chosen["date"][:4]) - earliest_global_year >= 2:
+            notes.append("극장 재개봉")
+    if chosen["note"]:
+        notes.append(chosen["note"])
+    elif chosen["type"] == 2:
+        notes.append("제한 상영관 개봉")
+
+    return {
+        "kr_release_date": chosen["date"],
+        "release_type": chosen["type"],
+        "certification": cert,
+        "release_note": " · ".join(notes),
+    }
+
+
+def get_movie_kr_theatrical_info(movie_id, today_iso=None):
+    """TMDB /movie/{id}/release_dates를 호출해 대한민국 상영관 개봉 정보를 추출합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return None
+
+    endpoint = f"{BASE_URL}/movie/{movie_id}/release_dates"
+    params = {"api_key": api_key}
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        results_list = response.json().get("results", [])
+        return parse_kr_theatrical_from_release_dates(results_list, today_iso=today_iso)
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.warning("한국 개봉일 상세 조회 오류 (movie_id=%s, status=%s)", movie_id, status)
+        return None
+
+
 def search_movies_tmdb(query, page=1, language="ko-KR"):
     """영화 제목 키워드로 영화를 검색합니다 (24시간 쿼리 캐시 적용)."""
     api_key = get_tmdb_api_key()
