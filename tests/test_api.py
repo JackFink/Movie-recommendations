@@ -1224,8 +1224,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=25" in index_html
-    assert "./app.js?v=25" in index_html
+    assert "./styles.css?v=26" in index_html
+    assert "./app.js?v=26" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1245,9 +1245,9 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=25" in music_html
-        assert "./app.js?v=25" in music_html
-        assert "https://www.youtube.com/iframe_api" in music_html
+        assert "./styles.css?v=26" in music_html
+        assert "./app.js?v=26" in music_html
+        assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
         assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
@@ -1292,11 +1292,26 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert "openMusicAlbumModal" in js
     assert "activateAlbumTrackPlayback" in js
     assert "stepAlbumTrack" in js
-    assert ".ytm-player-bar {" in css
-    assert ".ytm-play-btn {" in css
-    assert ".ytm-stage-wrap.audio-only {" in css
-    assert "launchYtmTrackEngine" in js
-    assert "toggleYtmPlayPause" in js
+    assert ".ytm-player-bar" not in css
+    assert ".album-player-topbar {" in css
+    assert ".album-mode-switch {" in css
+    vid_wrap_idx = css.index(".album-video-wrap {")
+    vid_wrap_block = css[vid_wrap_idx : vid_wrap_idx + 260]
+    assert "width: 100%;" in vid_wrap_block
+    assert "aspect-ratio: 16 / 9;" in vid_wrap_block
+    assert "height: auto;" in vid_wrap_block
+    assert "max-height: none;" in vid_wrap_block
+    assert "max-height: 290px;" not in css
+    vid_iframe_idx = css.index(".album-video-wrap iframe {")
+    vid_iframe_block = css[vid_iframe_idx : vid_iframe_idx + 180]
+    assert "position: absolute;" in vid_iframe_block
+    assert "inset: 0;" in vid_iframe_block
+    assert "width: 100%;" in vid_iframe_block
+    assert "height: 100%;" in vid_iframe_block
+    assert "albumPlayMode: 'video'" in js
+    assert 'id="albumVideoIframe"' in js
+    assert "js-album-play-mode" in js
+    assert "prefer_audio=false" in js
     assert "genre_display" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
