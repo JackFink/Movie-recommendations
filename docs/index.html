@@ -10,9 +10,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=15">
+    <link rel="stylesheet" href="./styles.css?v=16">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=15" defer></script>
+    <script src="./app.js?v=16" defer></script>
 </head>
 
 <body>
@@ -88,12 +88,24 @@
         <section id="upcomingSingleSliderSection" class="upcoming-hero-slider"
             aria-roledescription="carousel" aria-label="상영관 개봉예정작 전면 이미지 슬라이드">
             <div id="upcomingSingleViewport" class="single-slider-viewport">
-                <button type="button" id="upcomingPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 개봉예정작">‹</button>
+                <button type="button" id="upcomingPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 개봉예정작">
+                    <svg class="arrow-chevron-svg" width="46" height="46" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"
+                        aria-hidden="true">
+                        <polyline points="15 19 8 12 15 5"></polyline>
+                    </svg>
+                </button>
                 <div id="upcomingSingleTrack" class="single-slider-track" aria-live="off">
                     <div class="slider-empty-state" style="color:#ffffff;">상영관 개봉예정작 이미지를 불러오는 중입니다...</div>
                 </div>
-                <button type="button" id="upcomingNextBtn" class="slider-overlay-arrow next" aria-label="다음 개봉예정작">›</button>
-                <div id="upcomingDotsWrap" class="hero-overlay-dots" role="tablist" aria-label="개봉예정작 슬라이드 위치"></div>
+                <button type="button" id="upcomingNextBtn" class="slider-overlay-arrow next" aria-label="다음 개봉예정작">
+                    <svg class="arrow-chevron-svg" width="46" height="46" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"
+                        aria-hidden="true">
+                        <polyline points="9 19 16 12 9 5"></polyline>
+                    </svg>
+                </button>
+                <div id="upcomingIndexCounter" class="hero-overlay-counter" aria-live="off">0/0</div>
             </div>
         </section>
 
@@ -120,11 +132,23 @@
             </div>
 
             <div id="mainSliderViewport" class="main-slider-viewport">
-                <button type="button" id="sliderPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 인기순위 슬라이드">‹</button>
+                <button type="button" id="sliderPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 인기순위 슬라이드">
+                    <svg class="arrow-chevron-svg" width="46" height="46" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"
+                        aria-hidden="true">
+                        <polyline points="15 19 8 12 15 5"></polyline>
+                    </svg>
+                </button>
                 <div id="mainSliderTrack" class="main-slider-track" aria-live="off">
                     <div class="slider-empty-state">인기순위 슬라이드를 불러오는 중입니다...</div>
                 </div>
-                <button type="button" id="sliderNextBtn" class="slider-overlay-arrow next" aria-label="다음 인기순위 슬라이드">›</button>
+                <button type="button" id="sliderNextBtn" class="slider-overlay-arrow next" aria-label="다음 인기순위 슬라이드">
+                    <svg class="arrow-chevron-svg" width="46" height="46" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"
+                        aria-hidden="true">
+                        <polyline points="9 19 16 12 9 5"></polyline>
+                    </svg>
+                </button>
             </div>
         </section>
 

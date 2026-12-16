@@ -784,21 +784,35 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ott_sec_idx < ott_prev_idx < ott_track_idx < ott_next_idx < rec_wrap_idx < movie_grid_idx
     assert "slider-arrows-pair" not in html
 
-    # 2) 양옆 중앙 오버레이 화살표 및 전면 가득 찬 이미지(object-fit: cover, padding: 0) + 제목/개봉일 오버레이 확인
-    assert ".slider-overlay-arrow {" in css
+    # 2) 세로로 긴 투명 직사각형 화살표 영역 + 크고 두꺼운 SVG 화살표 + 이미지 호버 확대 제거 + 하단 1/N 숫자 카운터 확인
+    assert 'id="upcomingDotsWrap"' not in html
+    assert 'id="upcomingIndexCounter" class="hero-overlay-counter"' in html
+    assert 'stroke-width="4"' in html
+    assert 'class="arrow-chevron-svg"' in html
+
+    arrow_idx = css.index(".slider-overlay-arrow {")
+    arrow_block = css[arrow_idx : arrow_idx + 420]
+    assert "height: 100%;" in arrow_block
+    assert "border-radius: 0;" in arrow_block
+    assert "background: transparent !important;" in arrow_block
+    assert ".single-upcoming-slide:hover .hero-slide-img" not in css
+
     assert ".upcoming-hero-slider {" in css
     assert ".hero-slide-img {" in css
     assert "object-fit: cover;" in css
     assert ".hero-slide-overlay {" in css
     assert ".hero-overlay-title {" in css
     assert ".hero-overlay-date {" in css
+    assert ".hero-overlay-counter {" in css
     assert ".single-upcoming-slide {" in css
     assert "flex: 0 0 100%;" in css
     assert ".main-slider-track {" in css
     assert "scroll-snap-type: x mandatory;" in css
 
-    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·와이드 이미지(w1280) 오버레이 렌더링·1장 단위 translate3d 롤링 확인
+    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·1/20 숫자 포맷 카운터·1장 단위 translate3d 롤링 확인
     assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
+    assert "`${state.upcomingIndex + 1}/${total}`" in js
+    assert "limit: '20'" in js
     assert "buildUpcomingHeroImageHtml" in js
     assert "hero-overlay-title" in js
     assert "hero-overlay-date" in js

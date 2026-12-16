@@ -885,7 +885,7 @@
         const total = state.upcomingMovies.length;
         if (total === 0) {
             els.upcomingSingleTrack.style.transform = 'translate3d(0, 0, 0)';
-            if (els.upcomingIndexCounter) els.upcomingIndexCounter.textContent = '0 / 0';
+            if (els.upcomingIndexCounter) els.upcomingIndexCounter.textContent = '0/0';
             if (els.upcomingDotsWrap) els.upcomingDotsWrap.innerHTML = '';
             return;
         }
@@ -894,7 +894,7 @@
         }
         els.upcomingSingleTrack.style.transform = `translate3d(-${state.upcomingIndex * 100}%, 0, 0)`;
         if (els.upcomingIndexCounter) {
-            els.upcomingIndexCounter.textContent = `${state.upcomingIndex + 1} / ${total}`;
+            els.upcomingIndexCounter.textContent = `${state.upcomingIndex + 1}/${total}`;
         }
         if (els.upcomingDotsWrap) {
             els.upcomingDotsWrap.querySelectorAll('.single-slider-dot').forEach((dot, i) => {
@@ -1591,7 +1591,7 @@
             els.upcomingSingleTrack.style.transform = 'translate3d(0, 0, 0)';
             els.upcomingSingleTrack.innerHTML = `<div class="slider-empty-state" style="color:#ffffff;">표시할 상영관 개봉예정작이 없습니다.</div>`;
             if (els.upcomingDotsWrap) els.upcomingDotsWrap.innerHTML = '';
-            if (els.upcomingIndexCounter) els.upcomingIndexCounter.textContent = '0 / 0';
+            if (els.upcomingIndexCounter) els.upcomingIndexCounter.textContent = '0/0';
             return;
         }
 
@@ -1636,7 +1636,7 @@
             genre_id: genreVal,
             exclude_watched: exclCheck && exclCheck.checked ? 'true' : 'false',
             include_ost: 'false',
-            limit: '14',
+            limit: '20',
         });
 
         try {

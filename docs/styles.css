@@ -670,48 +670,64 @@ a:focus-visible {
     color: #047857;
 }
 
-/* 슬라이드 좌·우 양옆 세로 중앙 오버레이 원형 화살표 버튼 */
+/* 슬라이드 좌·우 양옆 세로로 긴 투명 직사각형 화살표 영역 + 크고 두꺼운 화살표 아이콘 */
 .slider-overlay-arrow {
     position: absolute;
     top: 0;
     bottom: 0;
-    margin: auto 0;
+    margin: 0;
+    padding: 0;
     z-index: 8;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    border: 1.5px solid var(--border-strong);
-    background: #ffffff;
-    color: var(--text-primary);
-    font-size: 1.55rem;
-    font-weight: 700;
-    line-height: 1;
+    width: 68px;
+    height: 100%;
+    border-radius: 0;
+    border: 0;
+    background: transparent !important;
+    box-shadow: none;
+    color: rgba(15, 23, 42, 0.78);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
-    transform: scale(1);
-    transform-origin: center center;
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 220ms ease, background-color 220ms ease, color 220ms ease, box-shadow 220ms ease;
+    transition: color 200ms ease, opacity 200ms ease;
 }
 
 .slider-overlay-arrow.prev {
-    left: 8px;
+    left: 0;
 }
 
 .slider-overlay-arrow.next {
-    right: 8px;
+    right: 0;
+}
+
+.arrow-chevron-svg {
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    filter: drop-shadow(0 2px 6px rgba(255, 255, 255, 0.92));
+    opacity: 0.82;
+    transition: opacity 200ms ease;
 }
 
 .slider-overlay-arrow:hover {
-    border-color: var(--accent-crimson);
-    color: #be123c;
-    background: #ffffff;
-    box-shadow: 0 8px 22px rgba(225, 29, 72, 0.22);
-    transform: scale(1.08);
+    background: transparent !important;
+    color: var(--accent-crimson);
+}
+
+.slider-overlay-arrow:hover .arrow-chevron-svg {
+    opacity: 1;
+}
+
+.upcoming-hero-slider .slider-overlay-arrow {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.upcoming-hero-slider .arrow-chevron-svg {
+    filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.8));
+}
+
+.upcoming-hero-slider .slider-overlay-arrow:hover {
+    color: #ffffff;
 }
 
 /* [슬라이드 1] 상영관 개봉예정작 가득 찬 전면 와이드 이미지 롤링 슬라이드 (방식 A + 제목/개봉일 오버레이) */
@@ -760,16 +776,6 @@ a:focus-visible {
     object-fit: cover;
     object-position: center 25%;
     display: block;
-    transform: scale(1);
-    transform-origin: center center;
-    will-change: transform;
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-    transition: transform var(--dur-poster-zoom) var(--ease-smooth-zoom);
-}
-
-.single-upcoming-slide:hover .hero-slide-img {
-    transform: scale(1.035);
 }
 
 .hero-slide-fallback {
@@ -788,7 +794,7 @@ a:focus-visible {
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 56px 32px 24px;
+    padding: 56px 76px 24px;
     background: linear-gradient(180deg, rgba(9, 12, 20, 0) 0%, rgba(9, 12, 20, 0.55) 48%, rgba(9, 12, 20, 0.88) 100%);
     display: flex;
     flex-direction: column;
@@ -811,40 +817,28 @@ a:focus-visible {
     color: #ffffff;
     line-height: 1.25;
     margin: 0;
-    max-width: calc(100% - 140px);
+    max-width: calc(100% - 96px);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
 }
 
-.hero-overlay-dots {
+.hero-overlay-counter {
     position: absolute;
-    right: 24px;
+    right: 76px;
     bottom: 24px;
     z-index: 7;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 6px;
-}
-
-.single-slider-dot {
-    width: 8px;
-    height: 8px;
-    padding: 0;
+    padding: 4px 13px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.65);
-    background: rgba(255, 255, 255, 0.28);
-    cursor: pointer;
-    transition: width 220ms ease, background-color 220ms ease, border-color 220ms ease;
-}
-
-.single-slider-dot.active {
-    width: 24px;
-    background: #fbbf24;
-    border-color: #fbbf24;
+    background: rgba(9, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+    font-size: 0.86rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
 }
 
 .slider-subbar {
@@ -2721,9 +2715,13 @@ select.field-control option {
     }
 
     .slider-overlay-arrow {
-        width: 38px;
-        height: 38px;
-        font-size: 1.35rem;
+        width: 48px;
+        height: 100%;
+    }
+
+    .arrow-chevron-svg {
+        width: 36px;
+        height: 36px;
     }
 
     .single-slider-viewport {
@@ -2731,16 +2729,18 @@ select.field-control option {
     }
 
     .hero-slide-overlay {
-        padding: 36px 18px 28px;
+        padding: 36px 50px 22px;
     }
 
     .hero-overlay-title {
-        font-size: 1.18rem;
-        max-width: 100%;
+        font-size: 1.16rem;
+        max-width: calc(100% - 68px);
     }
 
-    .hero-overlay-dots {
-        right: 16px;
-        bottom: 10px;
+    .hero-overlay-counter {
+        right: 50px;
+        bottom: 18px;
+        font-size: 0.78rem;
+        padding: 3px 10px;
     }
 }
