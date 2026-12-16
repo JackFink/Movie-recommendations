@@ -702,3 +702,24 @@ def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
     # 3) 비로그인 시 로그인 유도 및 스크롤 포커스 로직 포함 확인
     assert "pendingOpenPrefAfterLogin" in js
     assert "scrollToPrefs" in js
+
+
+def test_light_mode_typography_transparent_modals_and_zoom_hover(client):
+    css = client.get("/styles.css").data.decode("utf-8")
+    js = client.get("/app.js").data.decode("utf-8")
+
+    # 1) 라이트모드 본문·보조 타이포그래피 색상 확인
+    assert "--text-primary: #0f172a;" in css
+    assert "--text-secondary: #334155;" in css
+    assert "theme: 'outline'" in js
+
+    # 2) 모달 박스 테두리 유지 + 배경 투명 확인
+    modal_idx = css.index(".modal-card {")
+    modal_block = css[modal_idx : modal_idx + 350]
+    assert "background: transparent !important;" in modal_block
+    assert "border: 1.5px solid var(--border-strong);" in modal_block
+
+    # 3) 위로 올라가는 호버 효과(translateY) 완전 제거 및 scale Zoom 대체 확인
+    assert "translateY" not in css
+    assert "transform: scale(1.025);" in css
+    assert "transform: scale(1.05);" in css

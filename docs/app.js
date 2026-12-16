@@ -529,7 +529,7 @@
         }
 
         google.accounts.id.renderButton(els.googleBtnContainer, {
-            theme: 'filled_black',
+            theme: 'outline',
             size: 'large',
             text: 'continue_with',
             shape: 'rectangular',
@@ -1258,7 +1258,7 @@
             renderWatchedSearchResults();
             checkHealth();
         } catch (err) {
-            els.watchedSearchResults.innerHTML = '<p style="color:#fda4af;">영화 검색에 실패했습니다.</p>';
+            els.watchedSearchResults.innerHTML = '<p style="color:#be123c;">영화 검색에 실패했습니다.</p>';
         }
     }
 
@@ -1277,7 +1277,7 @@
                 const poster = item.poster_path ? `<img class="row-poster js-open-detail" data-id="${item.movie_id}" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
                 const hasRating = item.user_rating !== null && item.user_rating !== undefined;
                 const starsHtml = hasRating
-                    ? `${renderHalfStarsHtml(item.user_rating, 14)} <strong style="color:#fef08a;font-size:0.8rem;">${Number(item.user_rating).toFixed(1)}</strong>`
+                    ? `${renderHalfStarsHtml(item.user_rating, 14)} <strong style="color:#b45309;font-size:0.8rem;">${Number(item.user_rating).toFixed(1)}</strong>`
                     : `<span style="color:var(--text-muted);font-size:0.77rem;">별점 미등록</span>`;
                 const visMode = state.currentUser ? (state.currentUser.review_visibility_mode || 'per_review') : 'guest';
                 let visBadge = '';
@@ -1307,7 +1307,7 @@
                 `;
             }).join('');
         } catch (err) {
-            els.watchedModalBody.innerHTML = '<p style="color:#fda4af;">목록을 불러오지 못했습니다.</p>';
+            els.watchedModalBody.innerHTML = '<p style="color:#be123c;">목록을 불러오지 못했습니다.</p>';
         }
     }
 
@@ -1366,7 +1366,7 @@
                 `;
             }).join('');
         } catch (err) {
-            els.wishlistModalBody.innerHTML = '<p style="color:#fda4af;">보고 싶은 영화 목록을 불러오지 못했습니다.</p>';
+            els.wishlistModalBody.innerHTML = '<p style="color:#be123c;">보고 싶은 영화 목록을 불러오지 못했습니다.</p>';
         }
     }
 
@@ -1416,7 +1416,7 @@
             renderWishSearchResults();
             checkHealth();
         } catch (err) {
-            els.wishSearchResults.innerHTML = '<p style="color:#fda4af;">영화 검색에 실패했습니다.</p>';
+            els.wishSearchResults.innerHTML = '<p style="color:#be123c;">영화 검색에 실패했습니다.</p>';
         }
     }
 
@@ -1511,7 +1511,7 @@
             return '<p style="color:var(--text-muted);font-size:0.84rem;">아직 공개로 등록된 회원 한줄평이 없습니다. 첫 한줄평을 남겨 보세요.</p>';
         }
         return list.map((rev) => {
-            const stars = rev.user_rating ? `${renderHalfStarsHtml(rev.user_rating, 14)} <span style="color:#fef08a;font-size:0.8rem;font-weight:700;">${Number(rev.user_rating).toFixed(1)}</span>` : '';
+            const stars = rev.user_rating ? `${renderHalfStarsHtml(rev.user_rating, 14)} <span style="color:#b45309;font-size:0.8rem;font-weight:700;">${Number(rev.user_rating).toFixed(1)}</span>` : '';
             const mineTag = rev.is_mine ? '<span class="account-badge ok" style="margin-left:4px;">내 리뷰</span>' : '';
             const dateStr = rev.reviewed_at ? String(rev.reviewed_at).slice(0, 10) : '';
             const comment = rev.review_comment
@@ -1911,7 +1911,7 @@
             renderDetailModalContent();
             checkHealth();
         } catch (err) {
-            els.detailModalBody.innerHTML = `<p style="color:#fda4af;padding:24px 0;text-align:center;">${escapeHtml(err.message || '영화 상세 정보를 불러오지 못했습니다.')}</p>`;
+            els.detailModalBody.innerHTML = `<p style="color:#be123c;padding:24px 0;text-align:center;">${escapeHtml(err.message || '영화 상세 정보를 불러오지 못했습니다.')}</p>`;
         }
     }
 
@@ -2033,7 +2033,7 @@
             renderPersonFilmographyContent();
             checkHealth();
         } catch (err) {
-            els.personModalBody.innerHTML = `<p style="color:#fda4af;padding:24px 0;text-align:center;">${escapeHtml(err.message || '필모그래피를 불러오지 못했습니다.')}</p>`;
+            els.personModalBody.innerHTML = `<p style="color:#be123c;padding:24px 0;text-align:center;">${escapeHtml(err.message || '필모그래피를 불러오지 못했습니다.')}</p>`;
         }
     }
 
