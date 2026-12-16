@@ -790,6 +790,8 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert 'stroke-width="4"' in html
     assert 'stroke-linejoin="miter"' in html
     assert 'stroke-linecap="square"' in html
+    assert 'points="14.75 21.53 9.25 12 14.75 2.47"' in html
+    assert 'points="9.25 21.53 14.75 12 9.25 2.47"' in html
     assert 'class="arrow-chevron-svg"' in html
 
     arrow_idx = css.index(".slider-overlay-arrow {")
@@ -800,7 +802,7 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ".single-upcoming-slide:hover .hero-slide-img" not in css
 
     date_idx = css.index(".hero-overlay-date {")
-    assert "font-size: 1.76rem;" in css[date_idx : date_idx + 200]
+    assert "font-size: 0.88rem;" in css[date_idx : date_idx + 200]
     title_idx = css.index(".hero-overlay-title {")
     assert "font-size: 3.3rem;" in css[title_idx : title_idx + 200]
     counter_idx = css.index(".hero-overlay-counter {")
@@ -820,8 +822,10 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ".main-slider-track {" in css
     assert "scroll-snap-type: x mandatory;" in css
 
-    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·1/20 숫자 포맷 카운터·1장 단위 translate3d 롤링 확인
+    # 3) 두 슬라이드 각각 무조건 기본 활성화되는 2초(2000ms) 오토플레이·1/20 숫자 카운터·1장 단위 translate3d 롤링 확인
     assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
+    assert "upcomingAutoplayEnabled: true," in js
+    assert "sliderAutoplayEnabled: true," in js
     assert "`${state.upcomingIndex + 1}/${total}`" in js
     assert "limit: '20'" in js
     assert "buildUpcomingHeroImageHtml" in js

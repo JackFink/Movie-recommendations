@@ -56,17 +56,17 @@
         googleClientId: null,
         googleInitializedFor: null,
         authMode: 'login',
-        // 슬라이드 1: 상영관 개봉예정작 (1장 단독 노출 롤링)
+        // 슬라이드 1: 상영관 개봉예정작 (1장 단독 노출 롤링 · 2초 오토플레이)
         upcomingSort: 'date',    // 'date' | 'popularity'
         upcomingMovies: [],
         upcomingIndex: 0,
-        upcomingAutoplayEnabled: !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+        upcomingAutoplayEnabled: true,
         upcomingHoverPaused: false,
-        // 슬라이드 2: 한국 7대 OTT 실시간 인기순위
+        // 슬라이드 2: 한국 7대 OTT 실시간 인기순위 (2초 오토플레이)
         sliderView: '8',         // OTT provider_id string (기본 넷플릭스=8)
         sliderUserChosenOtt: false,
         sliderMovies: [],
-        sliderAutoplayEnabled: !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+        sliderAutoplayEnabled: true,
         sliderHoverPaused: false,
         ottProviders: [],
         ottMapById: {},
@@ -1652,6 +1652,9 @@
                 els.upcomingSummaryText.textContent = `${state.upcomingMovies.length}편 (${sortLabel} · 1장씩 2초 자동 롤링 · 기준일 ${data.today})`;
             }
             renderUpcomingSingleSlides(state.upcomingMovies);
+            if (!upcomingAutoplayTimer && state.upcomingAutoplayEnabled) {
+                restartUpcomingAutoplayTimer();
+            }
             checkHealth();
         } catch (err) {
             if (els.upcomingSummaryText) {
@@ -1681,6 +1684,9 @@
                 els.sliderSummaryText.textContent = `${data.provider_name} 지금 인기 있는 영화 ${state.sliderMovies.length}편 (${modeNote} · 2초 자동 슬라이드)`;
             }
             renderSliderMovies(state.sliderMovies);
+            if (!sliderAutoplayTimer && state.sliderAutoplayEnabled) {
+                restartSliderAutoplayTimer();
+            }
             checkHealth();
         } catch (err) {
             if (els.sliderSummaryText) {
@@ -2690,12 +2696,6 @@
     if (els.upcomingSingleSliderSection) {
         els.upcomingSingleSliderSection.addEventListener('mouseenter', () => { state.upcomingHoverPaused = true; });
         els.upcomingSingleSliderSection.addEventListener('mouseleave', () => { state.upcomingHoverPaused = false; });
-        els.upcomingSingleSliderSection.addEventListener('focusin', () => { state.upcomingHoverPaused = true; });
-        els.upcomingSingleSliderSection.addEventListener('focusout', (e) => {
-            if (!els.upcomingSingleSliderSection.contains(e.relatedTarget)) {
-                state.upcomingHoverPaused = false;
-            }
-        });
         els.upcomingSingleSliderSection.addEventListener('touchstart', () => { state.upcomingHoverPaused = true; }, { passive: true });
         els.upcomingSingleSliderSection.addEventListener('touchend', () => {
             setTimeout(() => { state.upcomingHoverPaused = false; }, SLIDER_AUTOPLAY_MS);
@@ -2737,12 +2737,6 @@
     if (els.mainSliderSection) {
         els.mainSliderSection.addEventListener('mouseenter', () => { state.sliderHoverPaused = true; });
         els.mainSliderSection.addEventListener('mouseleave', () => { state.sliderHoverPaused = false; });
-        els.mainSliderSection.addEventListener('focusin', () => { state.sliderHoverPaused = true; });
-        els.mainSliderSection.addEventListener('focusout', (e) => {
-            if (!els.mainSliderSection.contains(e.relatedTarget)) {
-                state.sliderHoverPaused = false;
-            }
-        });
         els.mainSliderSection.addEventListener('touchstart', () => { state.sliderHoverPaused = true; }, { passive: true });
         els.mainSliderSection.addEventListener('touchend', () => {
             setTimeout(() => { state.sliderHoverPaused = false; }, SLIDER_AUTOPLAY_MS);
