@@ -759,3 +759,28 @@ def test_light_mode_typography_white_popups_and_zoom_hover(client):
     assert "backface-visibility: hidden;" in css
     assert "transform: scale(1.025);" in css
     assert "transform: scale(1.05);" in css
+
+
+def test_main_horizontal_slider_and_2s_autoplay(client):
+    html = client.get("/").data.decode("utf-8")
+    css = client.get("/styles.css").data.decode("utf-8")
+    js = client.get("/app.js").data.decode("utf-8")
+
+    # 1) 상단 메인 가로 슬라이드(방식 A)가 하단 맞춤 추천 그리드보다 위쪽에 상시 배치됨을 확인
+    slider_idx = html.index('id="mainSliderSection"')
+    track_idx = html.index('id="mainSliderTrack"')
+    rec_wrap_idx = html.index('id="recommendControlsWrap"')
+    movie_grid_idx = html.index('id="movieContainer"')
+    assert slider_idx < track_idx < rec_wrap_idx < movie_grid_idx
+
+    # 2) 가로 포스터 레일 CSS 스냅 및 카드 스타일 확인
+    assert ".main-slider-track {" in css
+    assert "scroll-snap-type: x mandatory;" in css
+    assert ".slider-movie-card {" in css
+
+    # 3) 2초(2000ms) 오토플레이, 무한 순환, 호버 일시정지, 슬라이드 렌더링 로직 확인
+    assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
+    assert "renderSliderMovies" in js
+    assert "stepMainSlider" in js
+    assert "restartSliderAutoplayTimer" in js
+    assert "sliderHoverPaused" in js

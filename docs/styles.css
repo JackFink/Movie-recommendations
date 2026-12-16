@@ -18,9 +18,9 @@
     --radius-md: 10px;
     --radius-lg: 14px;
     --ease-smooth-zoom: cubic-bezier(0.25, 0.8, 0.25, 1);
-    --dur-card-zoom: 440ms;
-    --dur-poster-zoom: 580ms;
-    --dur-ui-zoom: 700ms;
+    --dur-card-zoom: 1200ms;
+    --dur-poster-zoom: 1200ms;
+    --dur-ui-zoom: 1200ms;
 }
 
 * {
@@ -605,13 +605,287 @@ a:focus-visible {
     color: var(--accent-emerald);
 }
 
-/* 메인 모드 & 개봉예정작 & OTT 탭 스트립 */
+/* 상단 메인 가로 슬라이드 (방식 A · 2초 오토플레이: 개봉예정작 & OTT 인기순위) */
+.main-slider-section {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 16px 18px 14px;
+    margin-bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.slider-header-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
 .ott-mode-strip {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 16px;
+    margin-bottom: 0;
     align-items: center;
+    flex: 1 1 auto;
+}
+
+.slider-controls-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.slider-ctrl-btn {
+    min-height: 36px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 0.79rem;
+    font-weight: 700;
+    cursor: pointer;
+    transform: scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 220ms ease, background-color 220ms ease, color 220ms ease;
+}
+
+.slider-ctrl-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    transform: scale(1.03);
+}
+
+.slider-ctrl-btn.active {
+    border-color: rgba(5, 150, 105, 0.48);
+    background: rgba(5, 150, 105, 0.1);
+    color: #047857;
+}
+
+.slider-arrows-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.slider-arrow-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: #ffffff;
+    color: var(--text-primary);
+    font-size: 1.3rem;
+    font-weight: 700;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transform: scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 220ms ease, background-color 220ms ease, color 220ms ease;
+}
+
+.slider-arrow-btn:hover {
+    border-color: var(--accent-crimson);
+    color: #be123c;
+    background: rgba(225, 29, 72, 0.06);
+    transform: scale(1.06);
+}
+
+.slider-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.slider-summary-text {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.slider-genre-select {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 0.81rem;
+}
+
+.main-slider-viewport {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+}
+
+.main-slider-track {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    padding: 8px 4px 10px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.main-slider-track::-webkit-scrollbar {
+    display: none;
+}
+
+.slider-movie-card {
+    flex: 0 0 222px;
+    width: 222px;
+    scroll-snap-align: start;
+    position: relative;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transform: scale(1);
+    transform-origin: center center;
+    will-change: transform;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-card-zoom) var(--ease-smooth-zoom), border-color 320ms ease, box-shadow var(--dur-card-zoom) var(--ease-smooth-zoom);
+}
+
+.slider-movie-card:hover {
+    z-index: 2;
+    border-color: var(--border-strong);
+    transform: scale(1.025);
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.11);
+}
+
+.slider-movie-card:hover .poster-wrap img {
+    transform: scale(1.05);
+}
+
+.slider-card-body {
+    padding: 11px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+}
+
+.slider-movie-title {
+    font-size: 0.93rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin: 0;
+}
+
+.slider-movie-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.slider-date-highlight {
+    color: #b45309;
+    font-weight: 700;
+}
+
+.slider-card-actions {
+    margin-top: auto;
+    padding-top: 7px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    gap: 5px;
+}
+
+.btn-slider-act {
+    flex: 1;
+    min-height: 32px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    transform: scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 220ms ease, background-color 220ms ease, color 220ms ease;
+}
+
+.btn-slider-act:hover {
+    border-color: var(--accent-crimson);
+    color: #be123c;
+    background: rgba(225, 29, 72, 0.08);
+    transform: scale(1.02);
+}
+
+.btn-slider-act.saved {
+    border-color: var(--accent-indigo);
+    background: rgba(79, 70, 229, 0.13);
+    color: #3730a3;
+}
+
+.btn-slider-act.done {
+    border-color: rgba(5, 150, 105, 0.45);
+    background: rgba(5, 150, 105, 0.12);
+    color: #047857;
+}
+
+.slider-empty-state {
+    width: 100%;
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+}
+
+.recommend-section-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 0 2px;
+}
+
+.recommend-section-heading h2 {
+    font-size: 1.22rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.recommend-section-sub {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
 }
 
 .ott-tab {
@@ -661,18 +935,12 @@ a:focus-visible {
     flex-shrink: 0;
 }
 
-/* 개봉예정작 컨트롤 바 */
+/* 개봉예정작 인라인 컨트롤 바 */
 .upcoming-bar {
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    padding: 14px 18px;
-    margin-bottom: 18px;
     display: none;
     flex-wrap: wrap;
-    justify-content: space-between;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
 }
 
 .upcoming-bar.open {
@@ -2298,5 +2566,10 @@ select.field-control option {
     .detail-poster {
         max-width: 190px;
         margin: 0 auto;
+    }
+
+    .slider-movie-card {
+        flex: 0 0 178px;
+        width: 178px;
     }
 }

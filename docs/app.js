@@ -56,8 +56,11 @@
         googleClientId: null,
         googleInitializedFor: null,
         authMode: 'login',
-        activeView: 'recommend', // 'recommend' | 'upcoming' | OTT provider_id string
+        sliderView: 'upcoming',  // 'upcoming' | OTT provider_id string
         upcomingSort: 'date',    // 'date' | 'popularity'
+        sliderMovies: [],
+        sliderAutoplayEnabled: !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+        sliderHoverPaused: false,
         ottProviders: [],
         ottMapById: {},
         genres: [],
@@ -106,6 +109,14 @@
         cacheMetricsGrid: document.getElementById('cacheMetricsGrid'),
 
         ottModeStrip: document.getElementById('ottModeStrip'),
+        mainSliderSection: document.getElementById('mainSliderSection'),
+        mainSliderViewport: document.getElementById('mainSliderViewport'),
+        mainSliderTrack: document.getElementById('mainSliderTrack'),
+        sliderSummaryText: document.getElementById('sliderSummaryText'),
+        sliderAutoplayBtn: document.getElementById('sliderAutoplayBtn'),
+        sliderAutoplayLabel: document.getElementById('sliderAutoplayLabel'),
+        sliderPrevBtn: document.getElementById('sliderPrevBtn'),
+        sliderNextBtn: document.getElementById('sliderNextBtn'),
         recommendControlsWrap: document.getElementById('recommendControlsWrap'),
         upcomingControlsBar: document.getElementById('upcomingControlsBar'),
         upSortDateBtn: document.getElementById('upSortDateBtn'),
@@ -793,8 +804,11 @@
     }
 
     // -------------------------
-    // 메인 모드(맞춤 추천 · 상영관 개봉예정작 · 한국 OTT 인기) 전환
+    // 상단 메인 가로 슬라이드(상영관 개봉예정작 · 한국 OTT 인기) & 2초 오토플레이
     // -------------------------
+
+    const SLIDER_AUTOPLAY_MS = 2000;
+    let sliderAutoplayTimer = null;
 
     async function loadOttProviders() {
         try {
@@ -810,9 +824,9 @@
     }
 
     function renderOttStrip() {
-        const recBtn = `<button type="button" class="ott-tab ${state.activeView === 'recommend' ? 'active' : ''}" data-provider="recommend">내 취향 맞춤 추천</button>`;
+        if (!els.ottModeStrip) return;
         const upcomingBtn = `
-            <button type="button" class="ott-tab upcoming-tab ${state.activeView === 'upcoming' ? 'active' : ''}" data-provider="upcoming">
+            <button type="button" class="ott-tab upcoming-tab ${state.sliderView === 'upcoming' ? 'active' : ''}" data-provider="upcoming">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
                     <line x1="16" y1="2" x2="16" y2="6"></line>
@@ -823,7 +837,7 @@
             </button>
         `;
         const ottBtns = state.ottProviders.map((p) => {
-            const isActive = String(state.activeView) === String(p.id);
+            const isActive = String(state.sliderView) === String(p.id);
             const fbLogo = p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '';
             const logoHtml = (p.logo_cache_url || fbLogo)
                 ? `<img class="ott-logo-icon" ${mediaImgAttrs(p.logo_cache_url, fbLogo)} alt="">`
@@ -835,28 +849,109 @@
                 </button>
             `;
         }).join('');
-        els.ottModeStrip.innerHTML = recBtn + upcomingBtn + ottBtns;
+        els.ottModeStrip.innerHTML = upcomingBtn + ottBtns;
+    }
+
+    function isAnyOverlayOpen() {
+        if (state.summaryPopoverOpen) return true;
+        return [
+            els.videoModal,
+            els.watchedModal,
+            els.wishlistModal,
+            els.authModal,
+            els.accountModal,
+            els.movieDetailModal,
+            els.personFilmographyModal,
+        ].some((m) => m && m.classList.contains('open'));
+    }
+
+    function stepMainSlider(direction = 1) {
+        const track = els.mainSliderTrack;
+        if (!track) return;
+        const maxScroll = track.scrollWidth - track.clientWidth;
+        if (maxScroll <= 4) return;
+
+        const firstCard = track.querySelector('.slider-movie-card');
+        const cardWidth = firstCard ? firstCard.getBoundingClientRect().width : 222;
+        const stepPx = cardWidth + 16;
+
+        if (direction > 0) {
+            if (track.scrollLeft >= maxScroll - 12) {
+                track.scrollTo({ left: 0, behavior: 'smooth' });
+            } else {
+                track.scrollBy({ left: stepPx, behavior: 'smooth' });
+            }
+        } else {
+            if (track.scrollLeft <= 12) {
+                track.scrollTo({ left: maxScroll, behavior: 'smooth' });
+            } else {
+                track.scrollBy({ left: -stepPx, behavior: 'smooth' });
+            }
+        }
+    }
+
+    function updateSliderAutoplayUi() {
+        if (!els.sliderAutoplayBtn || !els.sliderAutoplayLabel) return;
+        const on = Boolean(state.sliderAutoplayEnabled);
+        els.sliderAutoplayBtn.classList.toggle('active', on);
+        els.sliderAutoplayBtn.setAttribute('aria-pressed', String(on));
+        els.sliderAutoplayLabel.textContent = on ? '⏸ 2초 자동' : '▶ 자동 정지됨';
+    }
+
+    function restartSliderAutoplayTimer() {
+        if (sliderAutoplayTimer) {
+            clearInterval(sliderAutoplayTimer);
+            sliderAutoplayTimer = null;
+        }
+        updateSliderAutoplayUi();
+        if (!state.sliderAutoplayEnabled) return;
+        sliderAutoplayTimer = setInterval(() => {
+            if (!state.sliderAutoplayEnabled) return;
+            if (state.sliderHoverPaused) return;
+            if (document.hidden) return;
+            if (isAnyOverlayOpen()) return;
+            stepMainSlider(1);
+        }, SLIDER_AUTOPLAY_MS);
+    }
+
+    async function refreshMainSlider() {
+        if (state.sliderView === 'upcoming') {
+            await loadUpcomingMovies();
+        } else {
+            await loadOttPopular(state.sliderView);
+        }
+    }
+
+    async function switchSliderTab(viewKey) {
+        if (!viewKey || viewKey === 'recommend') {
+            await loadRecommendations();
+            return;
+        }
+        state.sliderView = viewKey;
+        renderOttStrip();
+        if (els.upcomingControlsBar) {
+            els.upcomingControlsBar.classList.toggle('open', viewKey === 'upcoming');
+        }
+        if (els.mainSliderTrack) {
+            els.mainSliderTrack.scrollTo({ left: 0, behavior: 'auto' });
+        }
+        await refreshMainSlider();
+        restartSliderAutoplayTimer();
     }
 
     async function switchMainView(viewKey) {
-        state.activeView = viewKey;
-        renderOttStrip();
-        const isRec = viewKey === 'recommend';
-        const isUpcoming = viewKey === 'upcoming';
-        els.recommendControlsWrap.style.display = isRec ? 'block' : 'none';
-        els.upcomingControlsBar.classList.toggle('open', isUpcoming);
-        els.ottExcludeWatchedWrap.style.display = isRec ? 'none' : 'inline-flex';
-        await refreshCurrentMainView();
+        if (viewKey === 'recommend') {
+            await loadRecommendations();
+        } else {
+            await switchSliderTab(viewKey);
+        }
     }
 
     async function refreshCurrentMainView() {
-        if (state.activeView === 'recommend') {
-            await loadRecommendations();
-        } else if (state.activeView === 'upcoming') {
-            await loadUpcomingMovies();
-        } else {
-            await loadOttPopular(state.activeView);
-        }
+        await Promise.all([
+            refreshMainSlider(),
+            loadRecommendations(),
+        ]);
     }
 
     // -------------------------
@@ -1305,50 +1400,147 @@
         }
     }
 
+    function renderSliderMovies(movies) {
+        if (!els.mainSliderTrack) return;
+        if (!movies || movies.length === 0) {
+            els.mainSliderTrack.innerHTML = `<div class="slider-empty-state">조건에 해당하는 슬라이드 영화가 없습니다.</div>`;
+            return;
+        }
+
+        els.mainSliderTrack.innerHTML = movies.map((movie, idx) => {
+            const rating = movie.vote_average && Number(movie.vote_average) > 0
+                ? Number(movie.vote_average).toFixed(1)
+                : '개봉전';
+            const relDate = movie.kr_theatrical_date || movie.release_date || '';
+            const relYear = relDate ? relDate.slice(0, 4) : '';
+            const genreShort = (movie.genre_names || []).slice(0, 2).join(' · ');
+
+            const reasonsHtml = (movie.match_reasons || []).slice(0, 2).map((r) => {
+                const isDday = r.includes('D-') || r.includes('D-Day') || r.includes('상영중');
+                return `<span class="match-chip ${isDday ? 'dday' : ''}">${escapeHtml(r)}</span>`;
+            }).join('');
+
+            const myRatingBadgeHtml = movie.user_rating
+                ? `<span class="my-rating-badge">내 ★ ${Number(movie.user_rating).toFixed(1)}</span>`
+                : '';
+
+            let metaRowHtml = '';
+            if (movie.kr_theatrical_date) {
+                const bookingHtml = movie.theater_booking_url
+                    ? `<a class="booking-link" href="${escapeHtml(movie.theater_booking_url)}" target="_blank" rel="noopener noreferrer">예매</a>`
+                    : (movie.certification_label ? `<span class="cert-pill">${escapeHtml(movie.certification_label)}</span>` : '');
+                metaRowHtml = `
+                    <span class="slider-date-highlight">${escapeHtml(movie.kr_theatrical_date)}</span>
+                    ${bookingHtml}
+                `;
+            } else {
+                const firstOtt = (movie.ott_providers || [])[0];
+                const ottTag = firstOtt ? `<span class="cert-pill">${escapeHtml(firstOtt.name)}</span>` : '';
+                metaRowHtml = `
+                    <span>${escapeHtml([relYear, genreShort].filter(Boolean).join(' · ') || '인기작')}</span>
+                    ${ottTag}
+                `;
+            }
+
+            const wishSaved = Boolean(movie.is_wishlisted);
+            const isWatched = Boolean(movie.is_watched);
+            const trailerBtnHtml = movie.youtube_id
+                ? `<button type="button" class="btn-slider-act js-play-video" data-vid="${escapeHtml(movie.youtube_id)}" data-title="${escapeHtml(movie.youtube_title || (movie.title + ' 공식 예고편'))}">▶ 예고편</button>`
+                : '';
+
+            return `
+                <article class="slider-movie-card" data-movie-id="${movie.id}">
+                    <div class="poster-wrap js-open-detail" data-id="${movie.id}" title="${escapeHtml(movie.title)} 상세 정보 및 별점 보기">
+                        ${buildPosterHtml(movie)}
+                        <span class="rank-badge">#${idx + 1}</span>
+                        <span class="rating-badge" aria-label="평점 ${rating}">★ ${rating}</span>
+                        ${myRatingBadgeHtml}
+                        ${reasonsHtml ? `<div class="match-badges">${reasonsHtml}</div>` : ''}
+                    </div>
+                    <div class="slider-card-body">
+                        <h3 class="slider-movie-title js-open-detail" data-id="${movie.id}" title="${escapeHtml(movie.title)}">${escapeHtml(movie.title)}</h3>
+                        <div class="slider-movie-meta">${metaRowHtml}</div>
+                        <div class="slider-card-actions">
+                            ${trailerBtnHtml}
+                            <button type="button" class="btn-slider-act ${wishSaved ? 'saved' : ''} js-toggle-wishlist"
+                                data-id="${movie.id}"
+                                data-saved="${wishSaved ? '1' : '0'}"
+                                data-title="${escapeHtml(movie.title)}"
+                                data-poster="${escapeHtml(movie.poster_path || '')}"
+                                data-release="${escapeHtml(relDate)}"
+                                data-rating="${movie.vote_average || 0}">
+                                ${wishSaved ? '담김' : '담기'}
+                            </button>
+                            <button type="button" class="btn-slider-act ${isWatched ? 'done' : ''} js-mark-watched"
+                                data-id="${movie.id}"
+                                data-watched="${isWatched ? '1' : '0'}"
+                                data-title="${escapeHtml(movie.title)}"
+                                data-poster="${escapeHtml(movie.poster_path || '')}">
+                                ${isWatched ? '완료' : '시청'}
+                            </button>
+                        </div>
+                    </div>
+                </article>
+            `;
+        }).join('');
+    }
+
     async function loadUpcomingMovies() {
-        els.resultsSummary.textContent = '대한민국 상영관 개봉예정작 및 극장 개봉일정을 불러오는 중...';
+        if (els.sliderSummaryText) {
+            els.sliderSummaryText.textContent = '대한민국 상영관 개봉예정작 및 극장 개봉일정을 불러오는 중...';
+        }
         const params = new URLSearchParams({
             sort: state.upcomingSort,
             genre_id: els.upcomingGenreSelect.value || 'all',
             exclude_watched: els.ottExcludeWatchedCheck.checked ? 'true' : 'false',
-            include_ost: els.includeOstToggle.checked ? 'true' : 'false',
-            limit: '12',
+            include_ost: 'false',
+            limit: '14',
         });
 
         try {
             const data = await apiFetch(`/api/upcoming?${params.toString()}`);
-            state.movies = data.movies || [];
+            state.sliderMovies = data.movies || [];
             els.watchedCountBadge.textContent = data.watched_count || 0;
             els.wishlistCountBadge.textContent = data.wishlist_count || 0;
             const sortLabel = state.upcomingSort === 'date' ? '개봉일 임박순 (D-Day)' : '기대작 인기순';
-            els.resultsSummary.textContent = `대한민국 상영관 개봉예정작 ${state.movies.length}편 (${sortLabel} · 기준일 ${data.today})`;
-            renderMovies(state.movies);
+            if (els.sliderSummaryText) {
+                els.sliderSummaryText.textContent = `상영관 개봉예정작 ${state.sliderMovies.length}편 (${sortLabel} · 기준일 ${data.today})`;
+            }
+            renderSliderMovies(state.sliderMovies);
             checkHealth();
         } catch (err) {
-            els.resultsSummary.textContent = '상영관 개봉예정작 조회 실패';
+            if (els.sliderSummaryText) {
+                els.sliderSummaryText.textContent = '상영관 개봉예정작 조회 실패';
+            }
         }
     }
 
     async function loadOttPopular(providerId) {
         const ottName = state.ottMapById[providerId]?.name || 'OTT';
-        els.resultsSummary.textContent = `${ottName} 한국 실시간 인기 목록을 로컬 캐시에서 불러오는 중...`;
+        if (els.sliderSummaryText) {
+            els.sliderSummaryText.textContent = `${ottName} 한국 실시간 인기 TOP 10을 로컬 캐시에서 불러오는 중...`;
+        }
         const params = new URLSearchParams({
             provider_id: String(providerId),
             exclude_watched: els.ottExcludeWatchedCheck.checked ? 'true' : 'false',
-            include_ost: els.includeOstToggle.checked ? 'true' : 'false',
+            include_ost: 'false',
             limit: '10',
         });
         try {
             const data = await apiFetch(`/api/ott/popular?${params.toString()}`);
-            state.movies = data.movies || [];
+            state.sliderMovies = data.movies || [];
             els.watchedCountBadge.textContent = data.watched_count || 0;
             els.wishlistCountBadge.textContent = data.wishlist_count || 0;
             const modeNote = els.ottExcludeWatchedCheck.checked ? '미시청 인기작' : '전체 인기 순위';
-            els.resultsSummary.textContent = `${data.provider_name} 지금 인기 있는 영화 ${state.movies.length}편 (${modeNote} · DB 캐시 서빙)`;
-            renderMovies(state.movies);
+            if (els.sliderSummaryText) {
+                els.sliderSummaryText.textContent = `${data.provider_name} 지금 인기 있는 영화 ${state.sliderMovies.length}편 (${modeNote} · 2초 자동 슬라이드)`;
+            }
+            renderSliderMovies(state.sliderMovies);
             checkHealth();
         } catch (err) {
-            els.resultsSummary.textContent = `${ottName} 인기 목록 조회 실패`;
+            if (els.sliderSummaryText) {
+                els.sliderSummaryText.textContent = `${ottName} 인기 목록 조회 실패`;
+            }
         }
     }
 
@@ -2319,12 +2511,48 @@
         }
     });
 
-    // 상단 모드 & 개봉예정작 정렬 이벤트
+    // 상단 메인 가로 슬라이드 카테고리 & 컨트롤 이벤트
     els.ottModeStrip.addEventListener('click', (e) => {
         const tab = e.target.closest('.ott-tab');
         if (!tab) return;
-        switchMainView(tab.dataset.provider);
+        switchSliderTab(tab.dataset.provider);
     });
+
+    if (els.sliderPrevBtn) {
+        els.sliderPrevBtn.addEventListener('click', () => {
+            stepMainSlider(-1);
+            restartSliderAutoplayTimer();
+        });
+    }
+
+    if (els.sliderNextBtn) {
+        els.sliderNextBtn.addEventListener('click', () => {
+            stepMainSlider(1);
+            restartSliderAutoplayTimer();
+        });
+    }
+
+    if (els.sliderAutoplayBtn) {
+        els.sliderAutoplayBtn.addEventListener('click', () => {
+            state.sliderAutoplayEnabled = !state.sliderAutoplayEnabled;
+            restartSliderAutoplayTimer();
+        });
+    }
+
+    if (els.mainSliderSection) {
+        els.mainSliderSection.addEventListener('mouseenter', () => { state.sliderHoverPaused = true; });
+        els.mainSliderSection.addEventListener('mouseleave', () => { state.sliderHoverPaused = false; });
+        els.mainSliderSection.addEventListener('focusin', () => { state.sliderHoverPaused = true; });
+        els.mainSliderSection.addEventListener('focusout', (e) => {
+            if (!els.mainSliderSection.contains(e.relatedTarget)) {
+                state.sliderHoverPaused = false;
+            }
+        });
+        els.mainSliderSection.addEventListener('touchstart', () => { state.sliderHoverPaused = true; }, { passive: true });
+        els.mainSliderSection.addEventListener('touchend', () => {
+            setTimeout(() => { state.sliderHoverPaused = false; }, SLIDER_AUTOPLAY_MS);
+        }, { passive: true });
+    }
 
     els.upSortDateBtn.addEventListener('click', () => {
         state.upcomingSort = 'date';
@@ -2343,9 +2571,7 @@
     els.upcomingGenreSelect.addEventListener('change', loadUpcomingMovies);
 
     els.ottExcludeWatchedCheck.addEventListener('change', () => {
-        if (state.activeView !== 'recommend') {
-            refreshCurrentMainView();
-        }
+        refreshMainSlider();
     });
 
     // 통합 계정·취향 설정 컨트롤 이벤트
@@ -2859,12 +3085,12 @@
     });
 
     // 메인 필터 & 카드 클릭 이벤트
-    els.genreSelect.addEventListener('change', refreshCurrentMainView);
-    els.applyFilterBtn.addEventListener('click', refreshCurrentMainView);
+    els.genreSelect.addEventListener('change', loadRecommendations);
+    els.applyFilterBtn.addEventListener('click', loadRecommendations);
 
     els.includeOstToggle.addEventListener('change', () => {
         localStorage.setItem(STORAGE_OST_PREF, String(els.includeOstToggle.checked));
-        refreshCurrentMainView();
+        loadRecommendations();
     });
 
     document.querySelectorAll('.preset-chips .chip').forEach((chip) => {
@@ -2873,11 +3099,11 @@
             chip.classList.add('active');
             els.yearFromInput.value = chip.dataset.from || '';
             els.yearToInput.value = chip.dataset.to || '';
-            refreshCurrentMainView();
+            loadRecommendations();
         });
     });
 
-    els.movieContainer.addEventListener('click', (e) => {
+    function handleMovieCardInteraction(e) {
         const playBtn = e.target.closest('.js-play-video');
         if (playBtn) {
             openVideoModal(playBtn.dataset.vid, playBtn.dataset.title);
@@ -2903,7 +3129,12 @@
         if (detailTrigger) {
             openMovieDetailModal(Number(detailTrigger.dataset.id));
         }
-    });
+    }
+
+    els.movieContainer.addEventListener('click', handleMovieCardInteraction);
+    if (els.mainSliderTrack) {
+        els.mainSliderTrack.addEventListener('click', handleMovieCardInteraction);
+    }
 
     els.watchedModalBody.addEventListener('click', (e) => {
         const detailTrigger = e.target.closest('.js-open-detail');
@@ -3012,13 +3243,17 @@
         }
     });
 
-    // 초기 실행
+    // 초기 실행: 상단 메인 슬라이드(개봉예정작·인기순위) + 하단 맞춤 추천 동시 구동 및 2초 오토플레이 시작
     (async function init() {
         await restoreSession();
         await checkHealth();
         await loadGenres();
         await loadOttProviders();
         await loadPreferences();
-        await loadRecommendations();
+        await Promise.all([
+            refreshMainSlider(),
+            loadRecommendations(),
+        ]);
+        restartSliderAutoplayTimer();
     })();
 })();
