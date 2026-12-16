@@ -7,9 +7,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=4">
+    <link rel="stylesheet" href="./styles.css?v=5">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=4" defer></script>
+    <script src="./app.js?v=5" defer></script>
 </head>
 <body>
     <div class="page-shell">
@@ -403,6 +403,18 @@
                     </form>
                 </section>
 
+                <section class="account-section" aria-labelledby="accountVisHeading">
+                    <h3 id="accountVisHeading">별점 · 한줄평 공개 범위 설정</h3>
+                    <div id="accountVisibilityChips" class="chip-grid" role="radiogroup" aria-label="별점 및 한줄평 공개 방식">
+                        <button type="button" class="chip" data-vis="public_all">일괄 공개</button>
+                        <button type="button" class="chip active" data-vis="per_review">개별 선택</button>
+                        <button type="button" class="chip" data-vis="private_all">일괄 비공개</button>
+                    </div>
+                    <p id="accountVisibilityDesc" class="auth-helper">
+                        영화마다 '이 리뷰 공개하기' 체크 여부에 따라 공개/비공개를 개별 적용합니다.
+                    </p>
+                </section>
+
                 <section class="account-section" aria-labelledby="accountPwHeading">
                     <h3 id="accountPwHeading">비밀번호 변경</h3>
                     <p id="accountPwHint" class="auth-helper"></p>
@@ -468,7 +480,20 @@
         </div>
     </div>
 
-    <!-- 6. YouTube 인앱 재생 모달 -->
+    <!-- 6. 영화 상세 정보 (줄거리 전문 · 감독 · 출연진 상위5+전체보기 · 0.5점 별점 · 한줄평) 모달 -->
+    <div id="movieDetailModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <h2 id="detailModalTitle">영화 상세 정보</h2>
+                <button type="button" id="closeDetailModalBtn" class="btn">닫기</button>
+            </div>
+            <div id="detailModalBody" class="modal-body detail-modal-body">
+                <p style="color:var(--text-secondary);">상세 정보를 불러오는 중...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 7. YouTube 인앱 재생 모달 -->
     <div id="videoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
         <div class="modal-card">
             <div class="modal-header">

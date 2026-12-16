@@ -104,4 +104,5 @@ def serialize_public_user(user):
         "avatar_url": user.get("avatar_url"),
         "has_google": bool(user.get("google_sub")),
         "has_password": bool(user.get("password_hash")),
+        "review_visibility_mode": user.get("review_visibility_mode") or "per_review",
     }

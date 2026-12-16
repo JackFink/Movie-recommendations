@@ -29,6 +29,7 @@ CACHE_TABLES = (
     "genres",
     "movies",
     "movie_genres",
+    "movie_details",
     "media_cache",
     "ott_providers",
     "movie_ott_providers",
@@ -39,6 +40,7 @@ CACHE_TABLES = (
 )
 
 VALID_TASTE_MODES = ("balanced", "popular", "acclaimed", "hidden_gem", "latest")
+VALID_VISIBILITY_MODES = ("public_all", "per_review", "private_all")
 
 # TMDB watch_region=KR 실시간 검증 기반 주요 7대 구독형 OTT
 KR_MAJOR_OTTS = [
@@ -169,6 +171,7 @@ def init_db():
             google_sub TEXT UNIQUE,
             display_name TEXT NOT NULL,
             avatar_url TEXT,
+            review_visibility_mode TEXT NOT NULL DEFAULT 'per_review',
             created_at TEXT NOT NULL
         )
         """,
@@ -179,6 +182,10 @@ def init_db():
             movie_id INTEGER NOT NULL,
             movie_title TEXT,
             poster_path TEXT,
+            user_rating REAL,
+            review_comment TEXT,
+            is_public INTEGER NOT NULL DEFAULT 0,
+            reviewed_at TEXT,
             created_at TEXT NOT NULL,
             PRIMARY KEY (client_id, movie_id)
         )
@@ -247,6 +254,18 @@ def init_db():
         _create_index_sql(CACHE_SCHEMA, "idx_movies_popularity", "movies", "popularity DESC"),
         _create_index_sql(CACHE_SCHEMA, "idx_movies_release_year", "movies", "release_year"),
         _create_index_sql(CACHE_SCHEMA, "idx_movie_genres_genre_id", "movie_genres", "genre_id"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.movie_details (
+            movie_id INTEGER PRIMARY KEY,
+            runtime INTEGER,
+            tagline TEXT,
+            overview_full TEXT,
+            directors_json TEXT NOT NULL DEFAULT '[]',
+            cast_json TEXT NOT NULL DEFAULT '[]',
+            countries_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL
+        )
+        """,
         f"""
         CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.media_cache (
             movie_id INTEGER PRIMARY KEY,
@@ -342,13 +361,41 @@ def init_db():
                 cur.execute(
                     f"ALTER TABLE {AUTH_SCHEMA}.user_preferences ADD COLUMN preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
                 )
+
+            cur.execute(f"PRAGMA {AUTH_SCHEMA}.table_info(users)")
+            u_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "review_visibility_mode" not in u_cols:
+                cur.execute(
+                    f"ALTER TABLE {AUTH_SCHEMA}.users ADD COLUMN review_visibility_mode TEXT NOT NULL DEFAULT 'per_review'"
+                )
+
+            cur.execute(f"PRAGMA {AUTH_SCHEMA}.table_info(watched_movies)")
+            w_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "user_rating" not in w_cols:
+                cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN user_rating REAL")
+            if "review_comment" not in w_cols:
+                cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN review_comment TEXT")
+            if "is_public" not in w_cols:
+                cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
+            if "reviewed_at" not in w_cols:
+                cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN reviewed_at TEXT")
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
                 f"ALTER TABLE {AUTH_SCHEMA}.user_preferences ADD COLUMN IF NOT EXISTS preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
             )
+            cur.execute(
+                f"ALTER TABLE {AUTH_SCHEMA}.users ADD COLUMN IF NOT EXISTS review_visibility_mode TEXT NOT NULL DEFAULT 'per_review'"
+            )
+            cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS user_rating REAL")
+            cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS review_comment TEXT")
+            cur.execute(
+                f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS is_public INTEGER NOT NULL DEFAULT 0"
+            )
+            cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS reviewed_at TEXT")
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
+        cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
         _seed_default_otts(cur, now)
 
 
@@ -357,6 +404,7 @@ def clear_movie_cache_only():
     now = _now_iso()
     wipe_targets = (
         "api_query_cache",
+        "movie_details",
         "media_cache",
         "kr_theatrical_releases",
         "movie_ott_providers",
@@ -901,6 +949,20 @@ def update_user_password_hash(user_id, password_hash):
     return get_user_by_id(user_id)
 
 
+def update_user_review_visibility(user_id, mode):
+    cleaned = (mode or "").strip()
+    if cleaned not in VALID_VISIBILITY_MODES:
+        raise ValueError("invalid_visibility_mode")
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"UPDATE {AUTH_SCHEMA}.users SET review_visibility_mode = {p} WHERE id = {p}",
+            (cleaned, int(user_id)),
+        )
+    return get_user_by_id(user_id)
+
+
 def delete_user_account_cascade(user_id):
     """단일 트랜잭션으로 회원의 시청 완료·보고 싶은 영화·취향 설정·계정을 즉시 완전 삭제합니다."""
     uid = int(user_id)
@@ -1261,6 +1323,89 @@ def save_ost_cache(movie_id, ost):
         cur.execute(sql, (int(movie_id), o_id, o_title, o_thumb, now))
 
 
+def get_single_movie(movie_id):
+    p = _ph()
+    sql = f"""
+        SELECT
+            m.id, m.title, m.original_title, m.original_language, m.overview,
+            m.poster_path, m.backdrop_path, m.release_date, m.release_year,
+            m.popularity, m.vote_average, m.vote_count, m.genre_ids_json,
+            mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
+            mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
+        FROM {CACHE_SCHEMA}.movies m
+        LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = m.id
+        WHERE m.id = {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (int(movie_id),))
+        row = cur.fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["genre_ids"] = json.loads(d.pop("genre_ids_json", "[]"))
+    except (TypeError, ValueError):
+        d["genre_ids"] = []
+    return d
+
+
+def get_movie_details_cache(movie_id):
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM {CACHE_SCHEMA}.movie_details WHERE movie_id = {p}", (int(movie_id),))
+        row = cur.fetchone()
+    if not row:
+        return None
+    r = dict(row)
+    return {
+        "movie_id": int(r["movie_id"]),
+        "runtime": r.get("runtime"),
+        "tagline": r.get("tagline") or "",
+        "overview_full": r.get("overview_full") or "",
+        "directors": json.loads(r.get("directors_json") or "[]"),
+        "cast": json.loads(r.get("cast_json") or "[]"),
+        "countries": json.loads(r.get("countries_json") or "[]"),
+        "updated_at": r.get("updated_at"),
+    }
+
+
+def save_movie_details_cache(movie_id, details):
+    if not details:
+        return
+    p = _ph()
+    now = _now_iso()
+    runtime = details.get("runtime")
+    runtime_val = int(runtime) if runtime and str(runtime).isdigit() and int(runtime) > 0 else None
+    tagline = (details.get("tagline") or "").strip()
+    overview_full = (details.get("overview_full") or details.get("overview") or "").strip()
+    directors_json = json.dumps(details.get("directors") or [], ensure_ascii=False)
+    cast_json = json.dumps(details.get("cast") or [], ensure_ascii=False)
+    countries_json = json.dumps(details.get("countries") or [], ensure_ascii=False)
+
+    sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.movie_details (
+            movie_id, runtime, tagline, overview_full, directors_json, cast_json, countries_json, updated_at
+        )
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+        ON CONFLICT (movie_id) DO UPDATE SET
+            runtime = COALESCE(EXCLUDED.runtime, movie_details.runtime),
+            tagline = CASE WHEN EXCLUDED.tagline <> '' THEN EXCLUDED.tagline ELSE movie_details.tagline END,
+            overview_full = CASE WHEN EXCLUDED.overview_full <> '' THEN EXCLUDED.overview_full ELSE movie_details.overview_full END,
+            directors_json = EXCLUDED.directors_json,
+            cast_json = EXCLUDED.cast_json,
+            countries_json = EXCLUDED.countries_json,
+            updated_at = EXCLUDED.updated_at
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            sql,
+            (int(movie_id), runtime_val, tagline, overview_full, directors_json, cast_json, countries_json, now),
+        )
+
+
 # -------------------------
 # 시청 완료 목록 & 보고 싶은 영화 목록 관리
 # -------------------------
@@ -1345,6 +1490,185 @@ def clear_watched_movies(client_id):
         cur.execute(f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (str(client_id),))
 
 
+def normalize_half_star_rating(raw_rating):
+    """0.5점 단위(0.5 ~ 5.0) 별 반개 규격을 검증·정규화합니다. 미입력/0은 None(별점 해제)으로 처리합니다."""
+    if raw_rating in (None, "", "null", 0, "0", 0.0, "0.0"):
+        return None
+    try:
+        val = float(raw_rating)
+    except (TypeError, ValueError):
+        raise ValueError("invalid_rating")
+    if val < 0.5 or val > 5.0:
+        raise ValueError("invalid_rating")
+    doubled = val * 2.0
+    if abs(doubled - round(doubled)) > 1e-6:
+        raise ValueError("invalid_rating")
+    return round(doubled) / 2.0
+
+
+def get_user_movie_review(owner_key, movie_id):
+    if not owner_key:
+        return None
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT movie_id, movie_title, poster_path, user_rating, review_comment, is_public, reviewed_at, created_at
+            FROM {AUTH_SCHEMA}.watched_movies
+            WHERE client_id = {p} AND movie_id = {p}
+            """,
+            (str(owner_key), int(movie_id)),
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    r = dict(row)
+    return {
+        "is_watched": True,
+        "movie_id": int(r["movie_id"]),
+        "user_rating": float(r["user_rating"]) if r.get("user_rating") is not None else None,
+        "review_comment": r.get("review_comment") or "",
+        "is_public": bool(r.get("is_public")),
+        "reviewed_at": r.get("reviewed_at"),
+        "created_at": r.get("created_at"),
+    }
+
+
+def get_user_ratings_map(owner_key):
+    if not owner_key:
+        return {}
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT movie_id, user_rating, review_comment, is_public
+            FROM {AUTH_SCHEMA}.watched_movies
+            WHERE client_id = {p}
+            """,
+            (str(owner_key),),
+        )
+        rows = cur.fetchall()
+    result = {}
+    for r in rows:
+        d = dict(r)
+        result[int(d["movie_id"])] = {
+            "user_rating": float(d["user_rating"]) if d.get("user_rating") is not None else None,
+            "review_comment": d.get("review_comment") or "",
+            "is_public": bool(d.get("is_public")),
+        }
+    return result
+
+
+def upsert_watched_review(
+    owner_key,
+    movie_id,
+    user_rating=None,
+    review_comment="",
+    is_public=False,
+    movie_title="",
+    poster_path=None,
+):
+    rating_val = normalize_half_star_rating(user_rating)
+    comment_val = (review_comment or "").strip()[:300]
+    pub_val = 1 if bool(is_public) else 0
+    mid = int(movie_id)
+    now = _now_iso()
+    p = _ph()
+
+    with get_conn() as conn:
+        cur = conn.cursor()
+        title_clean = (movie_title or "").strip()
+        poster_clean = poster_path
+        if not title_clean or not poster_clean:
+            cur.execute(
+                f"SELECT title, poster_path FROM {CACHE_SCHEMA}.movies WHERE id = {p}",
+                (mid,),
+            )
+            mrow = cur.fetchone()
+            if mrow:
+                title_clean = title_clean or (mrow["title"] or "")
+                poster_clean = poster_clean or mrow["poster_path"]
+
+        cur.execute(
+            f"""
+            INSERT INTO {AUTH_SCHEMA}.watched_movies (
+                client_id, movie_id, movie_title, poster_path,
+                user_rating, review_comment, is_public, reviewed_at, created_at
+            )
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (client_id, movie_id) DO UPDATE SET
+                movie_title = CASE WHEN EXCLUDED.movie_title <> '' THEN EXCLUDED.movie_title ELSE watched_movies.movie_title END,
+                poster_path = COALESCE(EXCLUDED.poster_path, watched_movies.poster_path),
+                user_rating = EXCLUDED.user_rating,
+                review_comment = EXCLUDED.review_comment,
+                is_public = EXCLUDED.is_public,
+                reviewed_at = EXCLUDED.reviewed_at
+            """,
+            (str(owner_key), mid, title_clean, poster_clean, rating_val, comment_val, pub_val, now, now),
+        )
+        cur.execute(
+            f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p} AND movie_id = {p}",
+            (str(owner_key), mid),
+        )
+    return get_user_movie_review(owner_key, mid)
+
+
+def get_public_movie_reviews(movie_id, current_user_id=None, limit=30):
+    """계정 공개 정책(public_all 또는 per_review & is_public=1)을 만족하는 회원 별점·한줄평 목록을 반환합니다."""
+    p = _ph()
+    mid = int(movie_id)
+    sql = f"""
+        SELECT
+            u.id AS user_id,
+            u.display_name,
+            u.avatar_url,
+            wm.user_rating,
+            wm.review_comment,
+            COALESCE(wm.reviewed_at, wm.created_at) AS reviewed_at
+        FROM {AUTH_SCHEMA}.watched_movies wm
+        INNER JOIN {AUTH_SCHEMA}.users u ON wm.client_id = ('user:' || CAST(u.id AS TEXT))
+        WHERE wm.movie_id = {p}
+          AND (wm.user_rating IS NOT NULL OR TRIM(COALESCE(wm.review_comment, '')) <> '')
+          AND (
+              u.review_visibility_mode = 'public_all'
+              OR (u.review_visibility_mode = 'per_review' AND wm.is_public = 1)
+          )
+        ORDER BY COALESCE(wm.reviewed_at, wm.created_at) DESC
+        LIMIT {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (mid, int(limit)))
+        rows = [dict(r) for r in cur.fetchall()]
+
+    items = []
+    ratings = []
+    for r in rows:
+        rating_val = float(r["user_rating"]) if r.get("user_rating") is not None else None
+        if rating_val is not None:
+            ratings.append(rating_val)
+        items.append(
+            {
+                "display_name": r["display_name"],
+                "avatar_url": r.get("avatar_url"),
+                "user_rating": rating_val,
+                "review_comment": r.get("review_comment") or "",
+                "reviewed_at": r.get("reviewed_at"),
+                "is_mine": current_user_id is not None and int(r["user_id"]) == int(current_user_id),
+            }
+        )
+
+    avg_rating = round(sum(ratings) / len(ratings), 2) if ratings else None
+    return {
+        "average_rating": avg_rating,
+        "rated_count": len(ratings),
+        "total_count": len(items),
+        "reviews": items,
+    }
+
+
 def list_watched_movies(client_id):
     p = _ph()
     with get_conn() as conn:
@@ -1357,15 +1681,26 @@ def list_watched_movies(client_id):
                 COALESCE(wm.poster_path, m.poster_path) AS poster_path,
                 m.release_date,
                 m.vote_average,
+                wm.user_rating,
+                wm.review_comment,
+                wm.is_public,
+                wm.reviewed_at,
                 wm.created_at
             FROM {AUTH_SCHEMA}.watched_movies wm
             LEFT JOIN {CACHE_SCHEMA}.movies m ON m.id = wm.movie_id
             WHERE wm.client_id = {p}
-            ORDER BY wm.created_at DESC
+            ORDER BY COALESCE(wm.reviewed_at, wm.created_at) DESC
             """,
             (str(client_id),),
         )
-        return [dict(r) for r in cur.fetchall()]
+        rows = []
+        for r in cur.fetchall():
+            d = dict(r)
+            d["user_rating"] = float(d["user_rating"]) if d.get("user_rating") is not None else None
+            d["review_comment"] = d.get("review_comment") or ""
+            d["is_public"] = bool(d.get("is_public"))
+            rows.append(d)
+        return rows
 
 
 def add_wishlist_movie(owner_key, movie_id, movie_title="", poster_path=None, release_date="", vote_average=0.0):
@@ -1517,7 +1852,11 @@ def merge_watched_movies(anon_client_id, user_id):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            f"SELECT movie_id, movie_title, poster_path, created_at FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}",
+            f"""
+            SELECT movie_id, movie_title, poster_path, user_rating, review_comment, is_public, reviewed_at, created_at
+            FROM {AUTH_SCHEMA}.watched_movies
+            WHERE client_id = {p}
+            """,
             (cid,),
         )
         rows = [dict(r) for r in cur.fetchall()]
@@ -1525,14 +1864,33 @@ def merge_watched_movies(anon_client_id, user_id):
             return 0
 
         insert_sql = f"""
-            INSERT INTO {AUTH_SCHEMA}.watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
-            VALUES ({p}, {p}, {p}, {p}, {p})
-            ON CONFLICT (client_id, movie_id) DO NOTHING
+            INSERT INTO {AUTH_SCHEMA}.watched_movies (
+                client_id, movie_id, movie_title, poster_path,
+                user_rating, review_comment, is_public, reviewed_at, created_at
+            )
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            ON CONFLICT (client_id, movie_id) DO UPDATE SET
+                user_rating = COALESCE(watched_movies.user_rating, EXCLUDED.user_rating),
+                review_comment = CASE
+                    WHEN COALESCE(watched_movies.review_comment, '') <> '' THEN watched_movies.review_comment
+                    ELSE EXCLUDED.review_comment
+                END,
+                reviewed_at = COALESCE(watched_movies.reviewed_at, EXCLUDED.reviewed_at)
         """
         for r in rows:
             cur.execute(
                 insert_sql,
-                (user_key, int(r["movie_id"]), r["movie_title"], r["poster_path"], r["created_at"]),
+                (
+                    user_key,
+                    int(r["movie_id"]),
+                    r["movie_title"],
+                    r["poster_path"],
+                    r.get("user_rating"),
+                    r.get("review_comment") or "",
+                    int(r.get("is_public") or 0),
+                    r.get("reviewed_at"),
+                    r["created_at"],
+                ),
             )
         cur.execute(f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (cid,))
     return len(rows)
@@ -1595,6 +1953,20 @@ def merge_wishlist_movies(anon_client_id, user_id):
 # 개인화 추천 후보 조회 및 암묵적 취향 가중치
 # -------------------------
 
+def _rating_to_taste_weight(user_rating):
+    """사용자 별점(0.5~5.0)을 장르 학습 가중치(+2.2 ~ -1.0)로 변환합니다."""
+    if user_rating is None:
+        return 1.0
+    r = float(user_rating)
+    if r >= 4.5:
+        return 2.2
+    if r >= 3.5:
+        return 1.4
+    if r >= 2.5:
+        return 0.4
+    return -1.0
+
+
 def get_implicit_genre_weights(owner_key):
     if not owner_key:
         return {}
@@ -1604,17 +1976,17 @@ def get_implicit_genre_weights(owner_key):
         cur = conn.cursor()
         cur.execute(
             f"""
-            SELECT mg.genre_id, COUNT(*) AS cnt
+            SELECT mg.genre_id, wm.user_rating
             FROM {AUTH_SCHEMA}.watched_movies wm
             INNER JOIN {CACHE_SCHEMA}.movie_genres mg ON mg.movie_id = wm.movie_id
             WHERE wm.client_id = {p}
-            GROUP BY mg.genre_id
             """,
             (str(owner_key),),
         )
         for r in cur.fetchall():
             gid = int(r["genre_id"])
-            counts[gid] = counts.get(gid, 0.0) + float(r["cnt"]) * 1.0
+            w = _rating_to_taste_weight(r["user_rating"])
+            counts[gid] = counts.get(gid, 0.0) + w
 
         cur.execute(
             f"""
@@ -1632,10 +2004,10 @@ def get_implicit_genre_weights(owner_key):
 
     if not counts:
         return {}
-    max_val = max(counts.values())
-    if max_val <= 0:
+    max_abs = max(abs(val) for val in counts.values())
+    if max_abs <= 0:
         return {}
-    return {gid: round(val / max_val, 3) for gid, val in counts.items()}
+    return {gid: round(val / max_abs, 3) for gid, val in counts.items()}
 
 
 def query_personalized_candidates(

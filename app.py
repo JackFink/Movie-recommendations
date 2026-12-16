@@ -21,6 +21,7 @@ from tmdb_api_client import (
     search_movies_tmdb,
     discover_movies,
     get_movie_trailer,
+    get_movie_full_details,
     search_youtube,
 )
 
@@ -400,6 +401,17 @@ def api_media_logo(filename):
     return send_file(local_path, mimetype=mime, max_age=2592000)
 
 
+@app.route("/api/media/profile/<filename>", methods=["GET", "OPTIONS"])
+def api_media_profile(filename):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    local_path, mime = media_store.get_or_cache_profile(filename)
+    if not local_path:
+        abort(404)
+    return send_file(local_path, mimetype=mime, max_age=2592000)
+
+
 @app.route("/api/media/yt/<video_id>", methods=["GET", "OPTIONS"])
 def api_media_yt(video_id):
     if request.method == "OPTIONS":
@@ -656,6 +668,35 @@ def api_auth_update_password():
     )
 
 
+@app.route("/api/auth/review-visibility", methods=["PUT", "PATCH", "OPTIONS"])
+def api_auth_review_visibility():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    user = _get_authenticated_user()
+    if not user:
+        return jsonify({"error": "로그인이 필요한 기능입니다."}), 401
+
+    payload = request.get_json(silent=True) or {}
+    mode = (payload.get("review_visibility_mode") or "").strip()
+    if mode not in db.VALID_VISIBILITY_MODES:
+        return jsonify({"error": "공개 범위는 일괄 공개, 개별 선택, 일괄 비공개 중 하나여야 합니다."}), 400
+
+    updated = db.update_user_review_visibility(user["id"], mode)
+    mode_labels = {
+        "public_all": "일괄 공개",
+        "per_review": "개별 선택",
+        "private_all": "일괄 비공개",
+    }
+    return jsonify(
+        {
+            "user": auth.serialize_public_user(updated),
+            "message": f"별점·한줄평 공개 범위가 '{mode_labels[mode]}'(으)로 변경되었습니다.",
+        }
+    )
+
+
 @app.route("/api/auth/account", methods=["DELETE", "OPTIONS"])
 def api_auth_delete_account():
     if request.method == "OPTIONS":
@@ -762,6 +803,7 @@ def api_ott_popular():
     ott_map = db.get_ott_map_for_movies(movie_ids)
     kr_map = db.get_kr_theatrical_map(movie_ids)
     watched_ids = db.get_watched_id_set(owner_key)
+    ratings_map = db.get_user_ratings_map(owner_key)
     wishlist_ids = db.get_wishlist_id_set(owner_key)
     providers_by_id = {p["id"]: p["name"] for p in db.fetch_ott_providers()}
     ott_name = providers_by_id.get(provider_id, "OTT")
@@ -771,6 +813,8 @@ def api_ott_popular():
         m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, kr_map=kr_map, include_ost=include_ost)
         m["is_watched"] = m["id"] in watched_ids
         m["is_wishlisted"] = m["id"] in wishlist_ids
+        my_rev = ratings_map.get(m["id"])
+        m["user_rating"] = my_rev["user_rating"] if my_rev else None
         rank_num = r.get("rank_order") or (idx + 1)
         m["match_reasons"] = [f"{ott_name} 인기 #{rank_num}"]
         enriched.append(m)
@@ -870,6 +914,7 @@ def api_upcoming():
     movie_ids = [r["id"] for r in valid_rows]
     ott_map = db.get_ott_map_for_movies(movie_ids)
     watched_ids = db.get_watched_id_set(owner_key)
+    ratings_map = db.get_user_ratings_map(owner_key)
     wishlist_ids = db.get_wishlist_id_set(owner_key)
 
     enriched = []
@@ -877,6 +922,8 @@ def api_upcoming():
         m = _enrich_movie(dict(r), genre_map, ott_map=ott_map, include_ost=include_ost, today_dt=today_obj)
         m["is_watched"] = m["id"] in watched_ids
         m["is_wishlisted"] = m["id"] in wishlist_ids
+        my_rev = ratings_map.get(m["id"])
+        m["user_rating"] = my_rev["user_rating"] if my_rev else None
 
         reasons = []
         if m.get("d_day_label"):
@@ -921,7 +968,11 @@ def api_preferences():
         saved = db.get_user_preferences(owner_key)
 
     imp_weights = db.get_implicit_genre_weights(owner_key)
-    top_imp = sorted(imp_weights.items(), key=lambda kv: kv[1], reverse=True)[:3]
+    top_imp = sorted(
+        [(gid, w) for gid, w in imp_weights.items() if w > 0],
+        key=lambda kv: kv[1],
+        reverse=True,
+    )[:3]
     saved["learned_genres"] = [
         {"id": gid, "name": genre_map.get(gid, "기타"), "weight": w}
         for gid, w in top_imp
@@ -1174,6 +1225,172 @@ def api_movie_ost(movie_id):
         return jsonify({"found": bool(ost_item), "cached": False, "ost": ost_item})
 
     return jsonify({"found": False, "reason": "youtube_quota_exceeded", "ost": None})
+
+
+def _format_runtime_label(minutes):
+    if not minutes or int(minutes) <= 0:
+        return None
+    m = int(minutes)
+    hours, rem = divmod(m, 60)
+    if hours > 0 and rem > 0:
+        return f"{hours}시간 {rem}분 ({m}분)"
+    if hours > 0:
+        return f"{hours}시간 ({m}분)"
+    return f"{m}분"
+
+
+def _attach_person_media(person):
+    p = dict(person)
+    pp = p.get("profile_path")
+    p["profile_cache_url"] = media_store.build_profile_cache_url(pp)
+    p["profile_fallback_url"] = f"https://image.tmdb.org/t/p/w185{pp}" if pp else None
+    return p
+
+
+@app.route("/api/movies/<int:movie_id>/detail", methods=["GET", "OPTIONS"])
+def api_movie_detail(movie_id):
+    """영화 줄거리 전문·감독·출연진(상위 5명+전체보기)·러닝타임 및 내 별점·공개 한줄평을 반환합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    owner_key = _resolve_owner_key()
+    auth_user = _get_authenticated_user()
+    _, genre_map = _ensure_genres_map()
+
+    details_cached = db.get_movie_details_cache(movie_id)
+    base_movie = db.get_single_movie(movie_id)
+
+    if details_cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+    elif get_tmdb_api_key():
+        fetched = get_movie_full_details(movie_id)
+        if fetched:
+            if not base_movie and fetched.get("movie_base"):
+                db.upsert_movies([fetched["movie_base"]])
+                base_movie = db.get_single_movie(movie_id)
+            db.save_movie_details_cache(movie_id, fetched)
+            details_cached = db.get_movie_details_cache(movie_id)
+
+    if not base_movie and not details_cached:
+        return jsonify({"error": "해당 영화 상세 정보를 찾을 수 없습니다."}), 404
+
+    if not base_movie:
+        base_movie = {
+            "id": int(movie_id),
+            "title": f"영화 #{movie_id}",
+            "original_title": "",
+            "overview": (details_cached or {}).get("overview_full") or "",
+            "poster_path": None,
+            "release_date": "",
+            "vote_average": 0.0,
+            "vote_count": 0,
+            "genre_ids": [],
+        }
+
+    ott_map = db.get_ott_map_for_movies([movie_id])
+    kr_map = db.get_kr_theatrical_map([movie_id])
+    if movie_id not in kr_map and get_tmdb_api_key():
+        kr_info = get_movie_kr_theatrical_info(movie_id)
+        db.save_kr_theatrical_release(movie_id, kr_info)
+        kr_map = db.get_kr_theatrical_map([movie_id])
+
+    movie_obj = _enrich_movie(dict(base_movie), genre_map, ott_map=ott_map, kr_map=kr_map, include_ost=False)
+
+    det = details_cached or {
+        "runtime": None,
+        "tagline": "",
+        "overview_full": movie_obj.get("overview") or "",
+        "directors": [],
+        "cast": [],
+        "countries": [],
+    }
+
+    runtime_val = det.get("runtime")
+    overview_full = det.get("overview_full") or movie_obj.get("overview") or ""
+    directors = [_attach_person_media(d) for d in (det.get("directors") or [])]
+    cast_all = [_attach_person_media(c) for c in (det.get("cast") or [])]
+
+    my_review = db.get_user_movie_review(owner_key, movie_id)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+    public_reviews = db.get_public_movie_reviews(
+        movie_id,
+        current_user_id=(auth_user["id"] if auth_user else None),
+    )
+
+    movie_obj.update(
+        {
+            "runtime": runtime_val,
+            "runtime_label": _format_runtime_label(runtime_val),
+            "tagline": det.get("tagline") or "",
+            "overview_full": overview_full,
+            "countries": det.get("countries") or [],
+            "directors": directors,
+            "cast": cast_all,
+            "cast_preview_limit": 5,
+            "cast_total_count": len(cast_all),
+            "is_watched": bool(my_review),
+            "is_wishlisted": movie_id in wishlist_ids,
+        }
+    )
+
+    return jsonify(
+        {
+            "movie": movie_obj,
+            "my_review": my_review or {
+                "is_watched": False,
+                "movie_id": int(movie_id),
+                "user_rating": None,
+                "review_comment": "",
+                "is_public": False,
+                "reviewed_at": None,
+            },
+            "account_visibility_mode": (
+                (auth_user.get("review_visibility_mode") or "per_review") if auth_user else "guest_local"
+            ),
+            "public_reviews": public_reviews,
+        }
+    )
+
+
+@app.route("/api/watched/<int:movie_id>/review", methods=["PUT", "POST", "OPTIONS"])
+def api_watched_save_review(movie_id):
+    """시청 완료 영화의 0.5점 단위 별점·한줄평·개별 공개 여부를 저장하고 공개 리뷰 목록을 갱신합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    owner_key = _resolve_owner_key()
+    auth_user = _get_authenticated_user()
+    payload = request.get_json(silent=True) or {}
+
+    try:
+        saved = db.upsert_watched_review(
+            owner_key=owner_key,
+            movie_id=movie_id,
+            user_rating=payload.get("user_rating"),
+            review_comment=payload.get("review_comment") or "",
+            is_public=bool(payload.get("is_public", False)),
+            movie_title=payload.get("title") or "",
+            poster_path=payload.get("poster_path"),
+        )
+    except ValueError:
+        return jsonify({"error": "별점은 0.5점 단위(0.5 ~ 5.0점, 별 반개 지원)로 선택해 주세요."}), 400
+
+    public_reviews = db.get_public_movie_reviews(
+        movie_id,
+        current_user_id=(auth_user["id"] if auth_user else None),
+    )
+    return jsonify(
+        {
+            "status": "saved",
+            "review": saved,
+            "watched_count": len(db.get_watched_id_set(owner_key)),
+            "wishlist_count": len(db.get_wishlist_id_set(owner_key)),
+            "public_reviews": public_reviews,
+            "message": "별점 및 한줄평이 저장되었습니다.",
+        }
+    )
 
 
 @app.route("/api/watched", methods=["GET", "POST", "DELETE", "OPTIONS"])

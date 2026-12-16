@@ -579,3 +579,87 @@ def search_youtube(query, max_results=1, official_only=False):
         status = getattr(getattr(exc, "response", None), "status_code", "network_error")
         logger.error("YouTube 검색 오류 (query=%s, status=%s)", query, status)
         return []
+
+
+def get_movie_full_details(movie_id, language="ko-KR"):
+    """단일 TMDB 호출(append_to_response=credits)로 영화 러닝타임·줄거리 전문·감독·출연진을 수집합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return None
+
+    endpoint = f"{BASE_URL}/movie/{int(movie_id)}"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "append_to_response": "credits",
+    }
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.warning("영화 상세·출연진 조회 오류 (movie_id=%s, status=%s)", movie_id, status)
+        return None
+
+    credits = data.get("credits") or {}
+    directors = []
+    seen_dirs = set()
+    for crew in credits.get("crew") or []:
+        if crew.get("job") == "Director" and crew.get("name"):
+            key = crew.get("id") or crew.get("name")
+            if key not in seen_dirs:
+                seen_dirs.add(key)
+                directors.append(
+                    {
+                        "id": crew.get("id"),
+                        "name": crew["name"],
+                        "profile_path": crew.get("profile_path"),
+                    }
+                )
+
+    cast_list = []
+    for actor in (credits.get("cast") or [])[:30]:
+        if not actor.get("name"):
+            continue
+        cast_list.append(
+            {
+                "id": actor.get("id"),
+                "name": actor["name"],
+                "character": (actor.get("character") or "").strip(),
+                "profile_path": actor.get("profile_path"),
+            }
+        )
+
+    countries = [
+        c["name"]
+        for c in (data.get("production_countries") or [])
+        if c.get("name")
+    ]
+    genre_ids = [int(g["id"]) for g in (data.get("genres") or []) if g.get("id")]
+
+    movie_base = {
+        "id": data.get("id") or int(movie_id),
+        "title": data.get("title") or data.get("original_title") or f"영화 #{movie_id}",
+        "original_title": data.get("original_title") or "",
+        "original_language": data.get("original_language") or "",
+        "overview": data.get("overview") or "",
+        "poster_path": data.get("poster_path"),
+        "backdrop_path": data.get("backdrop_path"),
+        "release_date": data.get("release_date") or "",
+        "popularity": data.get("popularity") or 0.0,
+        "vote_average": data.get("vote_average") or 0.0,
+        "vote_count": data.get("vote_count") or 0,
+        "genre_ids": genre_ids,
+    }
+
+    return {
+        "movie_base": movie_base,
+        "runtime": data.get("runtime"),
+        "tagline": (data.get("tagline") or "").strip(),
+        "overview_full": (data.get("overview") or "").strip(),
+        "directors": directors,
+        "cast": cast_list,
+        "countries": countries,
+    }

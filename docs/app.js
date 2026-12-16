@@ -80,6 +80,10 @@
         watchedSelectedMap: new Map(),
         wishSearchCache: [],
         wishSelectedMap: new Map(),
+        activeDetail: null,
+        detailCastExpanded: false,
+        draftRating: null,
+        hoverRating: null,
     };
 
     const els = {
@@ -192,6 +196,8 @@
         accountProfileForm: document.getElementById('accountProfileForm'),
         accountNicknameInput: document.getElementById('accountNicknameInput'),
         saveProfileBtn: document.getElementById('saveProfileBtn'),
+        accountVisibilityChips: document.getElementById('accountVisibilityChips'),
+        accountVisibilityDesc: document.getElementById('accountVisibilityDesc'),
         accountPwHeading: document.getElementById('accountPwHeading'),
         accountPwHint: document.getElementById('accountPwHint'),
         accountPasswordForm: document.getElementById('accountPasswordForm'),
@@ -211,6 +217,12 @@
         videoIframe: document.getElementById('videoIframe'),
         videoExternalLink: document.getElementById('videoExternalLink'),
         closeVideoModalBtn: document.getElementById('closeVideoModalBtn'),
+
+        // 영화 상세 · 별점 · 한줄평 모달
+        movieDetailModal: document.getElementById('movieDetailModal'),
+        detailModalTitle: document.getElementById('detailModalTitle'),
+        detailModalBody: document.getElementById('detailModalBody'),
+        closeDetailModalBtn: document.getElementById('closeDetailModalBtn'),
     };
 
     els.apiBaseInput.value = state.apiBase;
@@ -306,6 +318,39 @@
         els.accountAlertBox.textContent = message;
     }
 
+    const VISIBILITY_DESCRIPTIONS = {
+        public_all: '작성한 모든 별점과 한줄평을 영화 상세 창에 일괄 공개합니다 (닉네임만 표시, 이메일 비노출).',
+        per_review: '영화마다 \'이 리뷰 공개하기\' 체크 여부에 따라 공개/비공개를 개별 적용합니다.',
+        private_all: '개별 체크 여부와 무관하게 내가 작성한 모든 별점·한줄평을 나에게만 보이도록 숨깁니다.',
+    };
+
+    const STAR_POLYGON_POINTS = '12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2';
+
+    function renderHalfStarsHtml(ratingVal, sizePx = 15) {
+        const val = Number(ratingVal || 0);
+        const units = [];
+        for (let i = 1; i <= 5; i += 1) {
+            let stateCls = 'empty';
+            if (val >= i) stateCls = 'full';
+            else if (val >= i - 0.5) stateCls = 'half';
+            units.push(`
+                <span class="star-unit" style="width:${sizePx}px;height:${sizePx}px;" aria-hidden="true">
+                    <svg class="star-bg" viewBox="0 0 24 24"><polygon points="${STAR_POLYGON_POINTS}"></polygon></svg>
+                    <svg class="star-fg ${stateCls}" viewBox="0 0 24 24"><polygon points="${STAR_POLYGON_POINTS}"></polygon></svg>
+                </span>
+            `);
+        }
+        return `<span class="stars-inline" aria-label="별점 ${val.toFixed(1)}점">${units.join('')}</span>`;
+    }
+
+    function renderVisibilityChipsInAccount(mode) {
+        const m = VISIBILITY_DESCRIPTIONS[mode] ? mode : 'per_review';
+        els.accountVisibilityChips.querySelectorAll('.chip').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.vis === m);
+        });
+        els.accountVisibilityDesc.textContent = VISIBILITY_DESCRIPTIONS[m];
+    }
+
     function populateAccountModal() {
         const u = state.currentUser;
         if (!u) return;
@@ -320,8 +365,12 @@
         } else {
             badges.push('<span class="account-badge">비밀번호 미설정 (Google 전용)</span>');
         }
+        const visLabels = { public_all: '리뷰: 일괄 공개', per_review: '리뷰: 개별 선택', private_all: '리뷰: 일괄 비공개' };
+        const visMode = u.review_visibility_mode || 'per_review';
+        badges.push(`<span class="account-badge">${escapeHtml(visLabels[visMode] || visLabels.per_review)}</span>`);
         els.accountBadgesRow.innerHTML = badges.join('');
 
+        renderVisibilityChipsInAccount(visMode);
         els.accountNicknameInput.value = u.display_name || '';
         els.accountPasswordForm.reset();
         els.accountDeleteForm.reset();
@@ -874,24 +923,28 @@
             const wishSaved = Boolean(movie.is_wishlisted);
             const wishBtnLabel = wishSaved ? '담김 (보고싶은)' : '보고 싶은 영화';
             const isWatched = Boolean(movie.is_watched);
+            const myRatingBadgeHtml = movie.user_rating
+                ? `<span class="my-rating-badge">내 별점 ★ ${Number(movie.user_rating).toFixed(1)}</span>`
+                : '';
 
             return `
                 <article class="movie-card" data-movie-id="${movie.id}">
-                    <div class="poster-wrap">
+                    <div class="poster-wrap js-open-detail" data-id="${movie.id}" title="${escapeHtml(movie.title)} 상세 정보 및 별점 보기">
                         ${buildPosterHtml(movie)}
                         <span class="rank-badge">#${idx + 1}</span>
                         <span class="rating-badge" aria-label="평점 ${rating}">★ ${rating}</span>
+                        ${myRatingBadgeHtml}
                         ${reasonsHtml ? `<div class="match-badges">${reasonsHtml}</div>` : ''}
                     </div>
                     <div class="card-body">
-                        <h2 class="movie-title">${escapeHtml(movie.title)}</h2>
+                        <h2 class="movie-title js-open-detail" data-id="${movie.id}">${escapeHtml(movie.title)}</h2>
                         <div class="movie-submeta">
                             <span>${escapeHtml(relDate)}</span>
                             ${genresHtml}
                         </div>
                         ${theatricalBoxHtml}
                         ${ottBadgesHtml ? `<div class="card-ott-row">${ottBadgesHtml}</div>` : ''}
-                        <p class="movie-overview">${escapeHtml(movie.overview || '줄거리 정보가 제공되지 않은 작품입니다.')}</p>
+                        <p class="movie-overview js-open-detail" data-id="${movie.id}" title="클릭하여 줄거리 전문·감독·출연진 보기">${escapeHtml(movie.overview || '줄거리 정보가 제공되지 않은 작품입니다.')}</p>
                         <div class="media-section">
                             ${trailerHtml}
                             ${ostHtml}
@@ -920,6 +973,9 @@
                                 ${isWatched ? '시청 완료됨' : '시청 완료'}
                             </button>
                         </div>
+                        <button type="button" class="btn card-detail-btn js-open-detail" data-id="${movie.id}">
+                            상세 정보 · 출연진 · 별점 남기기
+                        </button>
                     </div>
                 </article>
             `;
@@ -1172,15 +1228,33 @@
             }
             els.watchedModalBody.innerHTML = items.map((item) => {
                 const fb = item.poster_path ? `https://image.tmdb.org/t/p/w200${item.poster_path}` : '';
-                const poster = item.poster_path ? `<img class="row-poster" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
+                const poster = item.poster_path ? `<img class="row-poster js-open-detail" data-id="${item.movie_id}" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">` : `<div class="row-poster"></div>`;
+                const hasRating = item.user_rating !== null && item.user_rating !== undefined;
+                const starsHtml = hasRating
+                    ? `${renderHalfStarsHtml(item.user_rating, 14)} <strong style="color:#fef08a;font-size:0.8rem;">${Number(item.user_rating).toFixed(1)}</strong>`
+                    : `<span style="color:var(--text-muted);font-size:0.77rem;">별점 미등록</span>`;
+                const visMode = state.currentUser ? (state.currentUser.review_visibility_mode || 'per_review') : 'guest';
+                let visBadge = '';
+                if (hasRating || item.review_comment) {
+                    const effPublic = state.currentUser && (visMode === 'public_all' || (visMode === 'per_review' && item.is_public));
+                    visBadge = `<span class="cert-pill" style="margin-left:6px;">${effPublic ? '공개' : '비공개'}</span>`;
+                }
+                const commentHtml = item.review_comment
+                    ? `<div style="color:var(--text-secondary);font-size:0.79rem;">"${escapeHtml(item.review_comment)}"</div>`
+                    : '';
                 return `
                     <div class="movie-row-item">
                         ${poster}
                         <div class="row-info">
-                            <div class="row-title">${escapeHtml(item.movie_title || ('영화 #' + item.movie_id))}</div>
+                            <div class="row-title js-open-detail" data-id="${item.movie_id}">${escapeHtml(item.movie_title || ('영화 #' + item.movie_id))}</div>
                             <div class="row-sub">${escapeHtml(item.release_date || '')}</div>
+                            <div class="watched-review-snippet">
+                                <div>${starsHtml}${visBadge}</div>
+                                ${commentHtml}
+                            </div>
                         </div>
                         <div class="row-actions">
+                            <button type="button" class="btn-mini js-open-detail" data-id="${item.movie_id}">별점 · 한줄평</button>
                             <button type="button" class="btn-mini js-restore-watched" data-id="${item.movie_id}">시청 완료 해제</button>
                         </div>
                     </div>
@@ -1315,6 +1389,434 @@
     function closeVideoModal() {
         els.videoModal.classList.remove('open');
         els.videoIframe.src = '';
+    }
+
+    // -------------------------
+    // 영화 상세 정보 · 출연진(상위 5명+전체보기) · 별 반개(0.5점) 리뷰 모달
+    // -------------------------
+
+    function buildCastCardsHtml(castList, expanded) {
+        if (!castList || castList.length === 0) {
+            return '<p style="color:var(--text-muted);font-size:0.85rem;">등록된 출연 배우 정보가 없습니다.</p>';
+        }
+        const visible = expanded ? castList : castList.slice(0, 5);
+        return visible.map((actor) => {
+            const initial = (actor.name || '?').slice(0, 1);
+            const avatar = (actor.profile_cache_url || actor.profile_fallback_url)
+                ? `<img class="cast-avatar" ${mediaImgAttrs(actor.profile_cache_url, actor.profile_fallback_url)} alt="${escapeHtml(actor.name)}" loading="lazy">`
+                : `<span class="cast-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            return `
+                <div class="cast-card">
+                    ${avatar}
+                    <div class="cast-info">
+                        <div class="cast-name" title="${escapeHtml(actor.name)}">${escapeHtml(actor.name)}</div>
+                        <div class="cast-role" title="${escapeHtml(actor.character || '출연')}">${escapeHtml(actor.character || '출연')}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function buildPublicReviewsHtml(pubData) {
+        const list = (pubData && pubData.reviews) || [];
+        if (list.length === 0) {
+            return '<p style="color:var(--text-muted);font-size:0.84rem;">아직 공개로 등록된 회원 한줄평이 없습니다. 첫 한줄평을 남겨 보세요.</p>';
+        }
+        return list.map((rev) => {
+            const stars = rev.user_rating ? `${renderHalfStarsHtml(rev.user_rating, 14)} <span style="color:#fef08a;font-size:0.8rem;font-weight:700;">${Number(rev.user_rating).toFixed(1)}</span>` : '';
+            const mineTag = rev.is_mine ? '<span class="account-badge ok" style="margin-left:4px;">내 리뷰</span>' : '';
+            const dateStr = rev.reviewed_at ? String(rev.reviewed_at).slice(0, 10) : '';
+            const comment = rev.review_comment
+                ? `<div class="public-review-comment">${escapeHtml(rev.review_comment)}</div>`
+                : '';
+            return `
+                <div class="public-review-card">
+                    <div class="public-review-top">
+                        <span class="public-review-author">${escapeHtml(rev.display_name)}${mineTag} ${stars}</span>
+                        <span class="public-review-date">${escapeHtml(dateStr)}</span>
+                    </div>
+                    ${comment}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function updateInteractiveHalfStars() {
+        const pickerEl = document.getElementById('halfStarPicker');
+        const scoreEl = document.getElementById('halfStarScoreLabel');
+        if (!pickerEl || !scoreEl) return;
+
+        const displayVal = state.hoverRating !== null ? state.hoverRating : state.draftRating;
+        const val = Number(displayVal || 0);
+        pickerEl.querySelectorAll('.picker-star').forEach((starEl) => {
+            const idx = Number(starEl.dataset.star);
+            const fg = starEl.querySelector('.star-fg');
+            fg.classList.remove('full', 'half', 'empty');
+            if (val >= idx) fg.classList.add('full');
+            else if (val >= idx - 0.5) fg.classList.add('half');
+            else fg.classList.add('empty');
+        });
+
+        if (displayVal && Number(displayVal) > 0) {
+            scoreEl.textContent = `★ ${Number(displayVal).toFixed(1)} / 5.0`;
+        } else {
+            scoreEl.textContent = '별점 미선택';
+        }
+    }
+
+    function renderDetailModalContent() {
+        const detail = state.activeDetail;
+        if (!detail || !detail.movie) return;
+
+        const m = detail.movie;
+        const myRev = detail.my_review || {};
+        const pubData = detail.public_reviews || { reviews: [], total_count: 0 };
+        const visMode = state.currentUser
+            ? (state.currentUser.review_visibility_mode || detail.account_visibility_mode || 'per_review')
+            : 'guest_local';
+
+        els.detailModalTitle.textContent = m.title || '영화 상세 정보';
+
+        const fbPoster = m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : '';
+        const posterHtml = (m.poster_cache_url || fbPoster)
+            ? `<img class="detail-poster" ${mediaImgAttrs(m.poster_cache_url, fbPoster)} alt="${escapeHtml(m.title)} 포스터">`
+            : `<div class="detail-poster"></div>`;
+
+        const origTitleHtml = (m.original_title && m.original_title !== m.title)
+            ? `<div class="detail-orig-title">${escapeHtml(m.original_title)}</div>`
+            : '';
+        const taglineHtml = m.tagline ? `<div class="detail-tagline">"${escapeHtml(m.tagline)}"</div>` : '';
+
+        const facts = [];
+        if (m.vote_average && Number(m.vote_average) > 0) {
+            facts.push(`<span class="detail-fact-pill gold">TMDB ★ ${Number(m.vote_average).toFixed(1)}</span>`);
+        }
+        if (m.runtime_label) {
+            facts.push(`<span class="detail-fact-pill">러닝타임 ${escapeHtml(m.runtime_label)}</span>`);
+        }
+        if (m.kr_theatrical_date) {
+            const dTag = m.d_day_label ? ` (${m.d_day_label})` : '';
+            facts.push(`<span class="detail-fact-pill">한국 상영관 ${escapeHtml(m.kr_theatrical_date + dTag)}</span>`);
+        } else if (m.release_date) {
+            facts.push(`<span class="detail-fact-pill">개봉 ${escapeHtml(m.release_date)}</span>`);
+        }
+        if (m.certification_label) {
+            facts.push(`<span class="detail-fact-pill">${escapeHtml(m.certification_label)}</span>`);
+        }
+        if ((m.countries || []).length > 0) {
+            facts.push(`<span class="detail-fact-pill">${escapeHtml(m.countries.slice(0, 2).join(' · '))}</span>`);
+        }
+
+        const genresHtml = (m.genre_names || [])
+            .map((g) => `<span class="genre-tag">${escapeHtml(g)}</span>`)
+            .join('');
+
+        const ottBadgesHtml = (m.ott_providers || []).map((o) => {
+            const fbLogo = o.logo_path ? `https://image.tmdb.org/t/p/w92${o.logo_path}` : '';
+            const imgTag = (o.logo_cache_url || fbLogo) ? `<img ${mediaImgAttrs(o.logo_cache_url, fbLogo)} alt="">` : '';
+            return `<span class="ott-mini-badge">${imgTag}${escapeHtml(o.name)}</span>`;
+        }).join('');
+
+        const directors = m.directors || [];
+        const directorHtml = directors.length > 0
+            ? `
+                <div class="detail-director-row">
+                    <strong>감독:</strong>
+                    ${directors.map((d) => {
+                        const img = (d.profile_cache_url || d.profile_fallback_url)
+                            ? `<img ${mediaImgAttrs(d.profile_cache_url, d.profile_fallback_url)} alt="">`
+                            : '';
+                        return `<span class="director-chip">${img}${escapeHtml(d.name)}</span>`;
+                    }).join('')}
+                </div>
+            `
+            : '';
+
+        const trailerBtnHtml = m.youtube_id
+            ? `<button type="button" class="btn btn-primary js-detail-play-trailer" data-vid="${escapeHtml(m.youtube_id)}" data-title="${escapeHtml(m.youtube_title || (m.title + ' 공식 예고편'))}">공식 예고편 재생</button>`
+            : '';
+        const wishBtnHtml = `
+            <button type="button" id="detailWishlistBtn" class="btn ${m.is_wishlisted ? 'btn-accent-outline' : ''}">
+                ${m.is_wishlisted ? '보고 싶은 영화 담김' : '+ 보고 싶은 영화'}
+            </button>
+        `;
+        const bookingLinkHtml = m.theater_booking_url
+            ? `<a class="btn" style="text-decoration:none;" href="${escapeHtml(m.theater_booking_url)}" target="_blank" rel="noopener noreferrer">상영시간표 · 예매 검색</a>`
+            : '';
+
+        const castAll = m.cast || [];
+        const hasMoreCast = castAll.length > 5;
+        const toggleCastBtnHtml = hasMoreCast
+            ? `<button type="button" id="toggleAllCastBtn" class="btn-mini">${state.detailCastExpanded ? '상위 5명만 접기' : `전체 출연진 보기 (총 ${castAll.length}명)`}</button>`
+            : `<span style="font-size:0.78rem;color:var(--text-muted);">${castAll.length > 0 ? `출연 ${castAll.length}명` : ''}</span>`;
+
+        // 별 반개 5성 피커 마크업
+        const pickerStars = [];
+        for (let i = 1; i <= 5; i += 1) {
+            const leftVal = (i - 0.5).toFixed(1);
+            const rightVal = i.toFixed(1);
+            pickerStars.push(`
+                <span class="picker-star" data-star="${i}">
+                    <svg class="star-bg" viewBox="0 0 24 24"><polygon points="${STAR_POLYGON_POINTS}"></polygon></svg>
+                    <svg class="star-fg empty" viewBox="0 0 24 24"><polygon points="${STAR_POLYGON_POINTS}"></polygon></svg>
+                    <button type="button" class="star-hit left" data-val="${leftVal}" title="${leftVal}점 (별 반개)" aria-label="${leftVal}점"></button>
+                    <button type="button" class="star-hit right" data-val="${rightVal}" title="${rightVal}점" aria-label="${rightVal}점"></button>
+                </span>
+            `);
+        }
+
+        let policyNoteText = '';
+        let checkboxDisabledAttr = '';
+        if (!state.currentUser) {
+            policyNoteText = '비로그인 상태에서는 내 브라우저에만 비공개 저장됩니다. 로그인 후 계정 관리에서 공개(일괄/개별/비공개)를 선택할 수 있습니다.';
+            checkboxDisabledAttr = 'disabled';
+        } else if (visMode === 'public_all') {
+            policyNoteText = '현재 내 계정 설정이 [일괄 공개]이므로 저장된 리뷰가 자동 공개됩니다. (상단 계정 관리에서 변경 가능)';
+        } else if (visMode === 'private_all') {
+            policyNoteText = '현재 내 계정 설정이 [일괄 비공개]이므로 개별 체크와 무관하게 나에게만 보입니다. (상단 계정 관리에서 변경 가능)';
+        } else {
+            policyNoteText = '현재 내 계정 설정이 [개별 선택]이므로 위 체크 여부에 따라 이 영화 리뷰의 공개/비공개가 적용됩니다.';
+        }
+
+        const avgSummaryHtml = pubData.average_rating
+            ? `<span class="detail-fact-pill gold">회원 평균 ★ ${Number(pubData.average_rating).toFixed(2)} (${pubData.rated_count}명)</span>`
+            : `<span style="font-size:0.78rem;color:var(--text-muted);">공개 리뷰 ${pubData.total_count || 0}건</span>`;
+
+        els.detailModalBody.innerHTML = `
+            <div class="detail-hero">
+                ${posterHtml}
+                <div class="detail-meta-col">
+                    <div>
+                        <h3 class="detail-title-main">${escapeHtml(m.title)}</h3>
+                        ${origTitleHtml}
+                    </div>
+                    ${taglineHtml}
+                    <div class="detail-facts-row">${facts.join('')}</div>
+                    <div class="movie-submeta">${genresHtml}</div>
+                    ${ottBadgesHtml ? `<div class="card-ott-row">${ottBadgesHtml}</div>` : ''}
+                    ${directorHtml}
+                    <div class="detail-overview-full">${escapeHtml(m.overview_full || m.overview || '상세 줄거리 정보가 아직 등록되지 않았습니다.')}</div>
+                    <div class="detail-actions-row">
+                        ${trailerBtnHtml}
+                        ${wishBtnHtml}
+                        ${bookingLinkHtml}
+                    </div>
+                </div>
+            </div>
+
+            <section class="detail-section" aria-label="출연 배우 정보">
+                <div class="detail-section-header">
+                    <h3>주요 출연 배우 ${hasMoreCast && !state.detailCastExpanded ? '(상위 5명)' : ''}</h3>
+                    ${toggleCastBtnHtml}
+                </div>
+                <div id="detailCastGrid" class="cast-grid">
+                    ${buildCastCardsHtml(castAll, state.detailCastExpanded)}
+                </div>
+            </section>
+
+            <section class="detail-section review-editor-box" aria-label="내 별점 및 한줄평 작성">
+                <div class="detail-section-header">
+                    <h3>내 별점(0.5점 단위) · 한줄평 기록</h3>
+                    <span class="cert-pill">${myRev.is_watched ? '시청 완료 기록됨' : '저장 시 시청 완료로 자동 등록'}</span>
+                </div>
+                <div class="half-star-picker-row">
+                    <div id="halfStarPicker" class="half-star-picker" role="group" aria-label="0.5점 단위 별점 선택">
+                        ${pickerStars.join('')}
+                    </div>
+                    <span id="halfStarScoreLabel" class="picker-score-text">별점 미선택</span>
+                    <button type="button" id="clearHalfStarBtn" class="btn-mini">별점 초기화</button>
+                </div>
+                <textarea
+                    id="detailReviewComment"
+                    class="field-control review-textarea"
+                    maxlength="300"
+                    placeholder="한줄평이나 감상 메모를 남겨보세요 (최대 300자 · 4.5~5.0점을 준 영화의 장르는 맞춤 추천 점수에 더 강하게 반영됩니다)"
+                >${escapeHtml(myRev.review_comment || '')}</textarea>
+                <div class="review-editor-footer">
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label class="ost-toggle" style="cursor:pointer;">
+                            <input type="checkbox" id="detailReviewPublicCheck" ${myRev.is_public ? 'checked' : ''} ${checkboxDisabledAttr}>
+                            <span>이 별점·한줄평을 다른 사용자에게 공개</span>
+                        </label>
+                        <span class="review-policy-note">${escapeHtml(policyNoteText)}</span>
+                    </div>
+                    <button type="button" id="saveDetailReviewBtn" class="btn btn-primary">별점 · 한줄평 저장</button>
+                </div>
+                <div id="detailReviewAlert" class="auth-alert" role="alert"></div>
+            </section>
+
+            <section class="detail-section" aria-label="회원 공개 별점 및 한줄평">
+                <div class="detail-section-header">
+                    <h3>회원 별점 · 한줄평</h3>
+                    ${avgSummaryHtml}
+                </div>
+                <div id="detailPublicReviewsList" class="public-reviews-list">
+                    ${buildPublicReviewsHtml(pubData)}
+                </div>
+            </section>
+        `;
+
+        updateInteractiveHalfStars();
+        bindDetailModalInnerEvents();
+    }
+
+    function bindDetailModalInnerEvents() {
+        const detail = state.activeDetail;
+        if (!detail || !detail.movie) return;
+        const m = detail.movie;
+
+        const trailerBtn = els.detailModalBody.querySelector('.js-detail-play-trailer');
+        if (trailerBtn) {
+            trailerBtn.addEventListener('click', () => {
+                openVideoModal(trailerBtn.dataset.vid, trailerBtn.dataset.title);
+            });
+        }
+
+        const wishBtn = document.getElementById('detailWishlistBtn');
+        if (wishBtn) {
+            wishBtn.addEventListener('click', async () => {
+                try {
+                    if (m.is_wishlisted) {
+                        await apiFetch(`/api/wishlist/${m.id}`, { method: 'DELETE' });
+                        m.is_wishlisted = false;
+                    } else {
+                        await apiFetch('/api/wishlist', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                movie_id: m.id,
+                                title: m.title,
+                                poster_path: m.poster_path,
+                                release_date: m.kr_theatrical_date || m.release_date || '',
+                                vote_average: m.vote_average || 0,
+                            }),
+                        });
+                        m.is_wishlisted = true;
+                    }
+                    renderDetailModalContent();
+                    await refreshCurrentMainView();
+                } catch (err) {
+                    alert('보고 싶은 영화 처리에 실패했습니다.');
+                }
+            });
+        }
+
+        const toggleCastBtn = document.getElementById('toggleAllCastBtn');
+        if (toggleCastBtn) {
+            toggleCastBtn.addEventListener('click', () => {
+                state.detailCastExpanded = !state.detailCastExpanded;
+                const castGrid = document.getElementById('detailCastGrid');
+                if (castGrid) {
+                    castGrid.innerHTML = buildCastCardsHtml(m.cast || [], state.detailCastExpanded);
+                }
+                toggleCastBtn.textContent = state.detailCastExpanded
+                    ? '상위 5명만 접기'
+                    : `전체 출연진 보기 (총 ${(m.cast || []).length}명)`;
+            });
+        }
+
+        const pickerEl = document.getElementById('halfStarPicker');
+        if (pickerEl) {
+            pickerEl.querySelectorAll('.star-hit').forEach((hitBtn) => {
+                hitBtn.addEventListener('mouseenter', () => {
+                    state.hoverRating = Number(hitBtn.dataset.val);
+                    updateInteractiveHalfStars();
+                });
+                hitBtn.addEventListener('click', () => {
+                    const clickedVal = Number(hitBtn.dataset.val);
+                    state.draftRating = state.draftRating === clickedVal ? null : clickedVal;
+                    state.hoverRating = null;
+                    updateInteractiveHalfStars();
+                });
+            });
+            pickerEl.addEventListener('mouseleave', () => {
+                state.hoverRating = null;
+                updateInteractiveHalfStars();
+            });
+        }
+
+        const clearStarBtn = document.getElementById('clearHalfStarBtn');
+        if (clearStarBtn) {
+            clearStarBtn.addEventListener('click', () => {
+                state.draftRating = null;
+                state.hoverRating = null;
+                updateInteractiveHalfStars();
+            });
+        }
+
+        const saveBtn = document.getElementById('saveDetailReviewBtn');
+        if (saveBtn) {
+            saveBtn.addEventListener('click', async () => {
+                const commentInput = document.getElementById('detailReviewComment');
+                const pubCheck = document.getElementById('detailReviewPublicCheck');
+                const alertEl = document.getElementById('detailReviewAlert');
+
+                saveBtn.disabled = true;
+                try {
+                    const res = await apiFetch(`/api/watched/${m.id}/review`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            user_rating: state.draftRating,
+                            review_comment: commentInput ? commentInput.value.trim() : '',
+                            is_public: pubCheck ? pubCheck.checked : false,
+                            title: m.title,
+                            poster_path: m.poster_path,
+                        }),
+                    });
+
+                    detail.my_review = res.review;
+                    detail.movie.is_watched = true;
+                    detail.movie.is_wishlisted = false;
+                    detail.public_reviews = res.public_reviews;
+                    els.watchedCountBadge.textContent = res.watched_count;
+                    els.wishlistCountBadge.textContent = res.wishlist_count;
+
+                    const pubListEl = document.getElementById('detailPublicReviewsList');
+                    if (pubListEl) {
+                        pubListEl.innerHTML = buildPublicReviewsHtml(res.public_reviews);
+                    }
+                    if (alertEl) {
+                        alertEl.className = 'auth-alert success';
+                        alertEl.textContent = res.message || '별점 및 한줄평이 저장되었습니다.';
+                    }
+
+                    if (els.watchedModal.classList.contains('open')) {
+                        await loadWatchedListRows();
+                    }
+                    await loadPreferences();
+                    await refreshCurrentMainView();
+                } catch (err) {
+                    if (alertEl) {
+                        alertEl.className = 'auth-alert error';
+                        alertEl.textContent = err.message || '별점·한줄평 저장에 실패했습니다.';
+                    }
+                } finally {
+                    saveBtn.disabled = false;
+                }
+            });
+        }
+    }
+
+    async function openMovieDetailModal(movieId) {
+        if (!movieId) return;
+        state.detailCastExpanded = false;
+        state.hoverRating = null;
+        els.detailModalTitle.textContent = '영화 상세 정보';
+        els.detailModalBody.innerHTML = '<p style="color:var(--text-secondary);padding:24px 0;text-align:center;">줄거리 전문·감독·출연진 정보를 불러오는 중...</p>';
+        els.movieDetailModal.classList.add('open');
+
+        try {
+            const data = await apiFetch(`/api/movies/${encodeURIComponent(movieId)}/detail`);
+            state.activeDetail = data;
+            state.draftRating = (data.my_review && data.my_review.user_rating !== null && data.my_review.user_rating !== undefined)
+                ? Number(data.my_review.user_rating)
+                : null;
+            renderDetailModalContent();
+            checkHealth();
+        } catch (err) {
+            els.detailModalBody.innerHTML = `<p style="color:#fda4af;padding:24px 0;text-align:center;">${escapeHtml(err.message || '영화 상세 정보를 불러오지 못했습니다.')}</p>`;
+        }
     }
 
     // -------------------------
@@ -1706,6 +2208,30 @@
     // 계정 관리 모달 이벤트
     els.closeAccountModalBtn.addEventListener('click', () => els.accountModal.classList.remove('open'));
 
+    els.accountVisibilityChips.addEventListener('click', async (e) => {
+        const chip = e.target.closest('.chip');
+        if (!chip || !state.currentUser) return;
+        const nextMode = chip.dataset.vis;
+        if (!nextMode) return;
+
+        renderVisibilityChipsInAccount(nextMode);
+        try {
+            const data = await apiFetch('/api/auth/review-visibility', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ review_visibility_mode: nextMode }),
+            });
+            state.currentUser = data.user;
+            populateAccountModal();
+            setAccountAlert(data.message || '공개 범위 설정이 저장되었습니다.', 'success');
+            if (els.watchedModal.classList.contains('open')) {
+                loadWatchedListRows();
+            }
+        } catch (err) {
+            setAccountAlert(err.message || '공개 범위 변경에 실패했습니다.');
+        }
+    });
+
     els.accountProfileForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const newName = els.accountNicknameInput.value.trim();
@@ -1874,11 +2400,24 @@
         if (ostBtn) {
             const slot = document.getElementById(`ost-slot-${ostBtn.dataset.id}`);
             if (slot) loadSingleOst(ostBtn.dataset.id, ostBtn.dataset.title, slot);
+            return;
+        }
+        const detailTrigger = e.target.closest('.js-open-detail');
+        if (detailTrigger) {
+            openMovieDetailModal(Number(detailTrigger.dataset.id));
         }
     });
 
+    els.watchedModalBody.addEventListener('click', (e) => {
+        const detailTrigger = e.target.closest('.js-open-detail');
+        if (detailTrigger) {
+            openMovieDetailModal(Number(detailTrigger.dataset.id));
+        }
+    });
+
+    els.closeDetailModalBtn.addEventListener('click', () => els.movieDetailModal.classList.remove('open'));
     els.closeVideoModalBtn.addEventListener('click', closeVideoModal);
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal].forEach((m) => {
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal].forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
@@ -1889,7 +2428,7 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeVideoModal();
-            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal].forEach((m) => m.classList.remove('open'));
+            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal].forEach((m) => m.classList.remove('open'));
         }
     });
 

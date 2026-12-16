@@ -18,7 +18,7 @@ DOWNLOAD_TIMEOUT = 10
 
 
 def ensure_media_dirs():
-    for sub in ("posters", "logos", "yt"):
+    for sub in ("posters", "logos", "yt", "profiles"):
         os.makedirs(os.path.join(MEDIA_CACHE_DIR, sub), exist_ok=True)
 
 
@@ -48,6 +48,15 @@ def build_logo_cache_url(logo_path):
     if not SAFE_IMAGE_NAME_RE.match(clean_name):
         return None
     return f"/api/media/logo/{clean_name}"
+
+
+def build_profile_cache_url(profile_path):
+    if not profile_path:
+        return None
+    clean_name = str(profile_path).lstrip("/")
+    if not SAFE_IMAGE_NAME_RE.match(clean_name):
+        return None
+    return f"/api/media/profile/{clean_name}"
 
 
 def build_yt_thumb_cache_url(video_id):
@@ -118,6 +127,25 @@ def get_or_cache_logo(filename):
     return None, None
 
 
+def get_or_cache_profile(filename):
+    if not SAFE_IMAGE_NAME_RE.match(filename or ""):
+        return None, None
+
+    ensure_media_dirs()
+    local_path = os.path.join(MEDIA_CACHE_DIR, "profiles", filename)
+    mime = _guess_mimetype(filename)
+
+    if os.path.isfile(local_path) and os.path.getsize(local_path) > 0:
+        db.record_api_metric("thumb", hit=True)
+        return local_path, mime
+
+    remote_url = f"https://image.tmdb.org/t/p/w185/{filename}"
+    db.record_api_metric("thumb", hit=False)
+    if _atomic_download([remote_url], local_path):
+        return local_path, mime
+    return None, None
+
+
 def get_or_cache_yt_thumb(video_id):
     if not SAFE_YT_ID_RE.match(video_id or ""):
         return None, None
@@ -143,9 +171,9 @@ def get_media_storage_stats():
     ensure_media_dirs()
     files_count = 0
     total_bytes = 0
-    by_kind = {"posters": 0, "logos": 0, "yt": 0}
+    by_kind = {"posters": 0, "logos": 0, "yt": 0, "profiles": 0}
 
-    for sub in ("posters", "logos", "yt"):
+    for sub in ("posters", "logos", "yt", "profiles"):
         folder = os.path.join(MEDIA_CACHE_DIR, sub)
         if not os.path.isdir(folder):
             continue

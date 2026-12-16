@@ -1256,6 +1256,427 @@ a:focus-visible {
     color: #ffffff;
 }
 
+/* 카드 클릭 및 내 별점 배지 */
+.js-open-detail {
+    cursor: pointer;
+}
+
+.movie-title.js-open-detail:hover {
+    color: #fda4af;
+}
+
+.my-rating-badge {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    background: rgba(15, 19, 28, 0.92);
+    border: 1px solid rgba(250, 204, 21, 0.7);
+    color: #fef08a;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    z-index: 2;
+}
+
+.card-detail-btn {
+    width: 100%;
+    justify-content: center;
+    margin-top: 4px;
+    font-size: 0.8rem;
+    padding: 7px 10px;
+}
+
+/* 별 반개(0.5점 단위) SVG 아이콘 공통 */
+.stars-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    vertical-align: middle;
+}
+
+.star-unit {
+    position: relative;
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.star-unit svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.star-bg {
+    fill: rgba(255, 255, 255, 0.14);
+    stroke: rgba(255, 255, 255, 0.25);
+    stroke-width: 1.2;
+}
+
+.star-fg {
+    fill: #facc15;
+    stroke: #eab308;
+    stroke-width: 1;
+}
+
+.star-fg.empty {
+    opacity: 0;
+}
+
+.star-fg.half {
+    clip-path: inset(0 50% 0 0);
+}
+
+/* 인터랙티브 별 반개(0.5 ~ 5.0) 선택 위젯 */
+.half-star-picker-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.half-star-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.picker-star {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    display: inline-block;
+}
+
+.picker-star svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.star-hit {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 50%;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    z-index: 2;
+}
+
+.star-hit.left {
+    left: 0;
+}
+
+.star-hit.right {
+    right: 0;
+}
+
+.star-hit:focus-visible {
+    outline: 2px solid var(--accent-crimson);
+    border-radius: 3px;
+}
+
+.picker-score-text {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #fef08a;
+    min-width: 92px;
+}
+
+/* 영화 상세 모달 */
+.detail-modal-card {
+    max-width: 860px;
+    width: 95%;
+}
+
+.detail-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.detail-hero {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    gap: 20px;
+    align-items: start;
+}
+
+.detail-poster {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    border-radius: var(--radius-md);
+    background: #1a2030;
+    border: 1px solid var(--border-subtle);
+}
+
+.detail-meta-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.detail-title-main {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.3;
+    margin: 0;
+}
+
+.detail-orig-title {
+    font-size: 0.86rem;
+    color: var(--text-muted);
+}
+
+.detail-tagline {
+    font-size: 0.9rem;
+    color: #fda4af;
+    font-weight: 600;
+}
+
+.detail-facts-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    align-items: center;
+}
+
+.detail-fact-pill {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.detail-fact-pill.gold {
+    border-color: rgba(250, 204, 21, 0.45);
+    color: #fef08a;
+}
+
+.detail-director-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.director-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    color: var(--text-primary);
+    font-weight: 600;
+    font-size: 0.81rem;
+}
+
+.director-chip img {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.detail-overview-full {
+    font-size: 0.91rem;
+    line-height: 1.68;
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    white-space: pre-line;
+}
+
+.detail-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.detail-section {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.detail-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.detail-section-header h3 {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.cast-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 10px;
+}
+
+.cast-card {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 9px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    min-width: 0;
+}
+
+.cast-avatar {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--bg-elevated);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.cast-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.cast-name {
+    font-size: 0.83rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cast-role {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.review-editor-box {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 15px;
+}
+
+.review-textarea {
+    width: 100%;
+    min-height: 74px;
+    resize: vertical;
+    font-family: inherit;
+    line-height: 1.5;
+}
+
+.review-editor-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.review-policy-note {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+
+.public-reviews-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.public-review-card {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.public-review-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.public-review-author {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 700;
+    font-size: 0.86rem;
+    color: var(--text-primary);
+}
+
+.public-review-date {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.public-review-comment {
+    font-size: 0.86rem;
+    color: var(--text-primary);
+    line-height: 1.5;
+    white-space: pre-line;
+}
+
+.watched-review-snippet {
+    margin-top: 4px;
+    font-size: 0.79rem;
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         transition: none !important;
@@ -1269,5 +1690,12 @@ a:focus-visible {
     }
     .brand-group h1 {
         font-size: 1.35rem;
+    }
+    .detail-hero {
+        grid-template-columns: 1fr;
+    }
+    .detail-poster {
+        max-width: 190px;
+        margin: 0 auto;
     }
 }

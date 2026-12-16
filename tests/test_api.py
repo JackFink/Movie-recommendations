@@ -360,3 +360,170 @@ def test_google_only_account_set_password_and_email_confirm_delete(client):
         json={"email": "gboth@example.com", "password": "addedpassword88"},
     )
     assert email_login.status_code == 200
+
+
+def test_half_star_rating_validation_and_taste_weight_differentiation(client):
+    import db
+
+    guest_headers = {"X-Client-Id": "guest-rater-1"}
+
+    # 1) 0.5 단위가 아닌 별점(3.3, 5.5) 거부 검증
+    bad1 = client.put("/api/watched/101/review", headers=guest_headers, json={"user_rating": 3.3})
+    assert bad1.status_code == 400
+    bad2 = client.put("/api/watched/101/review", headers=guest_headers, json={"user_rating": 5.5})
+    assert bad2.status_code == 400
+
+    # 2) 별 반개(4.5점) SF(101번, 장르 878) 극호 vs 별 반개(1.5점) 공포(103번, 장르 27) 불호
+    ok_high = client.put(
+        "/api/watched/101/review",
+        headers=guest_headers,
+        json={"user_rating": 4.5, "review_comment": "최고의 SF 연출"},
+    )
+    assert ok_high.status_code == 200
+    assert ok_high.get_json()["review"]["user_rating"] == 4.5
+
+    ok_low = client.put(
+        "/api/watched/103/review",
+        headers=guest_headers,
+        json={"user_rating": 1.5, "review_comment": "취향에 안 맞음"},
+    )
+    assert ok_low.status_code == 200
+
+    weights = db.get_implicit_genre_weights("guest-rater-1")
+    assert weights[878] > 0
+    assert weights[27] < 0
+
+    pref_resp = client.get("/api/preferences", headers=guest_headers).get_json()
+    learned_ids = [g["id"] for g in pref_resp["learned_genres"]]
+    assert 878 in learned_ids
+    assert 27 not in learned_ids
+
+    # 3) 회원가입 시 게스트 시절 남긴 별 반개(4.5점)와 한줄평 무손실 병합 확인
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": "merged_rater@example.com",
+            "password": "password1234",
+            "client_id": "guest-rater-1",
+        },
+    ).get_json()
+    u_headers = {"Authorization": f"Bearer {reg['token']}"}
+    watched = client.get("/api/watched", headers=u_headers).get_json()["items"]
+    m101 = next(x for x in watched if x["movie_id"] == 101)
+    assert m101["user_rating"] == 4.5
+    assert m101["review_comment"] == "최고의 SF 연출"
+
+
+def test_review_visibility_modes_public_all_per_review_private_all(client):
+    reg_a = client.post(
+        "/api/auth/register",
+        json={"email": "vis_a@example.com", "password": "password1234", "display_name": "리뷰어A"},
+    ).get_json()
+    hdr_a = {"Authorization": f"Bearer {reg_a['token']}"}
+
+    # 기본 모드는 개별 선택(per_review)
+    assert reg_a["user"]["review_visibility_mode"] == "per_review"
+
+    # 1) 개별 선택 모드에서 is_public=False 로 작성 -> 공개 목록에 노출되지 않아야 함
+    client.put(
+        "/api/watched/101/review",
+        headers=hdr_a,
+        json={"user_rating": 4.5, "review_comment": "비공개 감상 메모", "is_public": False},
+    )
+    det1 = client.get("/api/movies/101/detail").get_json()
+    assert det1["public_reviews"]["total_count"] == 0
+
+    # 2) 개별 선택 모드에서 is_public=True 로 변경 -> 공개 목록 노출 (닉네임만 노출, 이메일 비노출)
+    client.put(
+        "/api/watched/101/review",
+        headers=hdr_a,
+        json={"user_rating": 4.5, "review_comment": "개별 공개 한줄평", "is_public": True},
+    )
+    det2 = client.get("/api/movies/101/detail").get_json()
+    assert det2["public_reviews"]["total_count"] == 1
+    assert det2["public_reviews"]["average_rating"] == 4.5
+    rev_obj = det2["public_reviews"]["reviews"][0]
+    assert rev_obj["display_name"] == "리뷰어A"
+    assert "email" not in rev_obj
+
+    # 3) 계정 설정을 '일괄 비공개(private_all)'로 전환 -> 개별 is_public=True 여도 즉시 비공개 처리
+    vis_priv = client.put(
+        "/api/auth/review-visibility",
+        headers=hdr_a,
+        json={"review_visibility_mode": "private_all"},
+    )
+    assert vis_priv.status_code == 200
+    det3 = client.get("/api/movies/101/detail").get_json()
+    assert det3["public_reviews"]["total_count"] == 0
+
+    # 4) 102번 영화에 is_public=False 리뷰를 추가한 뒤 계정 설정을 '일괄 공개(public_all)'로 전환 -> 둘 다 공개
+    client.put(
+        "/api/watched/102/review",
+        headers=hdr_a,
+        json={"user_rating": 3.5, "review_comment": "일괄 공개 전환 테스트", "is_public": False},
+    )
+    vis_pub = client.put(
+        "/api/auth/review-visibility",
+        headers=hdr_a,
+        json={"review_visibility_mode": "public_all"},
+    )
+    assert vis_pub.status_code == 200
+    assert client.get("/api/movies/101/detail").get_json()["public_reviews"]["total_count"] == 1
+    assert client.get("/api/movies/102/detail").get_json()["public_reviews"]["total_count"] == 1
+
+
+def test_movie_detail_modal_credits_cache_and_profile_disk_cache(client, monkeypatch):
+    import app as flask_app
+    import media_store
+
+    detail_calls = {"count": 0}
+
+    def fake_full_details(movie_id, language="ko-KR"):
+        detail_calls["count"] += 1
+        return {
+            "movie_base": None,
+            "runtime": 206,
+            "tagline": "역사를 바꾼 진실",
+            "overview_full": "말줄임 없는 전체 상세 줄거리 전문입니다.",
+            "directors": [{"id": 1032, "name": "마틴 스콜세지", "profile_path": "/dir1.jpg"}],
+            "cast": [
+                {"id": i, "name": f"배우 {i}", "character": f"배역 {i}", "profile_path": f"/actor_{i}.jpg"}
+                for i in range(1, 9)
+            ],
+            "countries": ["미국"],
+        }
+
+    monkeypatch.setattr(flask_app, "get_tmdb_api_key", lambda: "fake-tmdb-key")
+    monkeypatch.setattr(flask_app, "get_movie_full_details", fake_full_details)
+    monkeypatch.setattr(flask_app, "get_movie_kr_theatrical_info", lambda mid, today_iso=None: None)
+
+    # 1회차 조회: TMDB 상세 수집 후 cache_schema.movie_details 에 영구 캐싱
+    d1 = client.get("/api/movies/101/detail").get_json()
+    assert d1["movie"]["runtime"] == 206
+    assert "3시간 26분" in d1["movie"]["runtime_label"]
+    assert d1["movie"]["directors"][0]["name"] == "마틴 스콜세지"
+    assert d1["movie"]["cast_preview_limit"] == 5
+    assert d1["movie"]["cast_total_count"] == 8
+    assert len(d1["movie"]["cast"]) == 8
+
+    # 2회차 조회: 외부 API 추가 호출 0회 확인
+    d2 = client.get("/api/movies/101/detail").get_json()
+    assert d2["movie"]["runtime"] == 206
+    assert detail_calls["count"] == 1
+
+    # 배우 프로필 이미지 로컬 디스크 캐싱 검증
+    dl_calls = {"count": 0}
+
+    def fake_profile_dl(urls, dest_path):
+        dl_calls["count"] += 1
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        with open(dest_path, "wb") as f:
+            f.write(b"\xff\xd8\xff\xe0ACTORPROFILE")
+        return True
+
+    monkeypatch.setattr(media_store, "_atomic_download", fake_profile_dl)
+    p1 = client.get("/api/media/profile/actor_1.jpg")
+    p2 = client.get("/api/media/profile/actor_1.jpg")
+    assert p1.status_code == 200
+    assert p2.status_code == 200
+    assert dl_calls["count"] == 1
