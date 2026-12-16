@@ -36,6 +36,7 @@ CACHE_TABLES = (
     "ott_providers",
     "movie_ott_providers",
     "kr_theatrical_releases",
+    "music_albums",
     "music_tracks",
     "music_chart_entries",
     "api_query_cache",
@@ -359,11 +360,36 @@ def init_db():
         """,
         _create_index_sql(CACHE_SCHEMA, "idx_kr_theatrical_date", "kr_theatrical_releases", "kr_release_date"),
         f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.music_albums (
+            album_key TEXT PRIMARY KEY,
+            itunes_collection_id TEXT,
+            album_name TEXT NOT NULL,
+            artist_name TEXT NOT NULL,
+            release_year INTEGER,
+            release_date TEXT,
+            genre TEXT,
+            track_count INTEGER,
+            total_duration_ms INTEGER,
+            artwork_remote_url TEXT,
+            artwork_filename TEXT,
+            apple_album_url TEXT,
+            copyright TEXT,
+            tracks_synced INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        _create_index_sql(CACHE_SCHEMA, "idx_music_albums_collection", "music_albums", "itunes_collection_id"),
+        _create_index_sql(CACHE_SCHEMA, "idx_music_albums_artwork", "music_albums", "artwork_filename"),
+        f"""
         CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.music_tracks (
             track_key TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             artist_name TEXT NOT NULL,
             album_name TEXT,
+            album_key TEXT,
+            itunes_collection_id TEXT,
+            track_number INTEGER,
+            disc_number INTEGER,
             release_year INTEGER,
             release_date TEXT,
             genre TEXT,
@@ -450,6 +476,17 @@ def init_db():
             md_cols = {dict(r)["name"] for r in cur.fetchall()}
             if "companies_json" not in md_cols:
                 cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movie_details ADD COLUMN companies_json TEXT")
+
+            cur.execute(f"PRAGMA {CACHE_SCHEMA}.table_info(music_tracks)")
+            mt_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "album_key" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN album_key TEXT")
+            if "itunes_collection_id" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN itunes_collection_id TEXT")
+            if "track_number" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN track_number INTEGER")
+            if "disc_number" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN disc_number INTEGER")
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
@@ -465,9 +502,21 @@ def init_db():
             )
             cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS reviewed_at TEXT")
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movie_details ADD COLUMN IF NOT EXISTS companies_json TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS album_key TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS itunes_collection_id TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS track_number INTEGER")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS disc_number INTEGER")
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
         cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
+        cur.execute(
+            _create_index_sql(
+                CACHE_SCHEMA,
+                "idx_music_tracks_album",
+                "music_tracks",
+                "album_key, disc_number, track_number",
+            )
+        )
         _seed_default_otts(cur, now)
 
 
@@ -2440,17 +2489,27 @@ def get_music_artwork_remote_url(artwork_filename):
     if not artwork_filename:
         return None
     p = _ph()
-    sql = f"""
+    sql_track = f"""
         SELECT artwork_remote_url
         FROM {CACHE_SCHEMA}.music_tracks
         WHERE artwork_filename = {p} AND artwork_remote_url IS NOT NULL AND artwork_remote_url != ''
         LIMIT 1
     """
+    sql_album = f"""
+        SELECT artwork_remote_url
+        FROM {CACHE_SCHEMA}.music_albums
+        WHERE artwork_filename = {p} AND artwork_remote_url IS NOT NULL AND artwork_remote_url != ''
+        LIMIT 1
+    """
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(sql, (str(artwork_filename),))
+        cur.execute(sql_track, (str(artwork_filename),))
         row = cur.fetchone()
-    return row["artwork_remote_url"] if row else None
+        if row:
+            return row["artwork_remote_url"]
+        cur.execute(sql_album, (str(artwork_filename),))
+        arow = cur.fetchone()
+        return arow["artwork_remote_url"] if arow else None
 
 
 def upsert_music_tracks(tracks):
@@ -2460,13 +2519,15 @@ def upsert_music_tracks(tracks):
     now = _now_iso()
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.music_tracks (
-            track_key, title, artist_name, album_name, release_year, release_date,
+            track_key, title, artist_name, album_name, album_key, itunes_collection_id,
+            track_number, disc_number, release_year, release_date,
             genre, duration_ms, itunes_track_id, youtube_video_id, movie_id,
             artwork_remote_url, artwork_filename, preview_url, source_provider,
             metadata_enriched, created_at, updated_at
         )
         VALUES (
             {p}, {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p},
             {p}, {p}, {p}
@@ -2475,6 +2536,10 @@ def upsert_music_tracks(tracks):
             title = COALESCE(NULLIF(EXCLUDED.title, ''), music_tracks.title),
             artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_tracks.artist_name),
             album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_tracks.album_name),
+            album_key = COALESCE(NULLIF(EXCLUDED.album_key, ''), music_tracks.album_key),
+            itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_tracks.itunes_collection_id),
+            track_number = COALESCE(EXCLUDED.track_number, music_tracks.track_number),
+            disc_number = COALESCE(EXCLUDED.disc_number, music_tracks.disc_number),
             release_year = COALESCE(EXCLUDED.release_year, music_tracks.release_year),
             release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_tracks.release_date),
             genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_tracks.genre),
@@ -2500,21 +2565,13 @@ def upsert_music_tracks(tracks):
             artist = (t.get("artist_name") or "").strip() or "Unknown Artist"
             if not tkey or not title:
                 continue
-            rel_year = t.get("release_year")
-            try:
-                rel_year = int(rel_year) if rel_year else None
-            except (TypeError, ValueError):
-                rel_year = None
-            dur_ms = t.get("duration_ms")
-            try:
-                dur_ms = int(dur_ms) if dur_ms else None
-            except (TypeError, ValueError):
-                dur_ms = None
-            mid = t.get("movie_id")
-            try:
-                mid = int(mid) if mid else None
-            except (TypeError, ValueError):
-                mid = None
+
+            def _opt_int(val):
+                try:
+                    return int(val) if val is not None and val != "" else None
+                except (TypeError, ValueError):
+                    return None
+
             cur.execute(
                 sql,
                 (
@@ -2522,13 +2579,17 @@ def upsert_music_tracks(tracks):
                     title,
                     artist,
                     (t.get("album_name") or "").strip() or None,
-                    rel_year,
+                    (t.get("album_key") or "").strip() or None,
+                    (str(t["itunes_collection_id"]).strip() if t.get("itunes_collection_id") else None),
+                    _opt_int(t.get("track_number")),
+                    _opt_int(t.get("disc_number")),
+                    _opt_int(t.get("release_year")),
                     (t.get("release_date") or "").strip() or None,
                     (t.get("genre") or "").strip() or None,
-                    dur_ms,
+                    _opt_int(t.get("duration_ms")),
                     (str(t["itunes_track_id"]).strip() if t.get("itunes_track_id") else None),
                     (str(t["youtube_video_id"]).strip() if t.get("youtube_video_id") else None),
-                    mid,
+                    _opt_int(t.get("movie_id")),
                     (t.get("artwork_remote_url") or "").strip() or None,
                     (t.get("artwork_filename") or "").strip() or None,
                     (t.get("preview_url") or "").strip() or None,
@@ -2574,6 +2635,10 @@ def fetch_music_chart(chart_code, limit=20):
             mt.title,
             mt.artist_name,
             mt.album_name,
+            mt.album_key,
+            mt.itunes_collection_id,
+            mt.track_number,
+            mt.disc_number,
             mt.release_year,
             mt.release_date,
             mt.genre,
@@ -2715,4 +2780,140 @@ def fetch_ost_seed_movies(limit=25):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(sql, (int(limit),))
+        return [dict(r) for r in cur.fetchall()]
+
+
+def upsert_music_album(album):
+    if not album or not album.get("album_key") or not album.get("album_name"):
+        return False
+    p = _ph()
+    now = _now_iso()
+    sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.music_albums (
+            album_key, itunes_collection_id, album_name, artist_name,
+            release_year, release_date, genre, track_count, total_duration_ms,
+            artwork_remote_url, artwork_filename, apple_album_url, copyright,
+            tracks_synced, updated_at
+        )
+        VALUES (
+            {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p},
+            {p}, {p}
+        )
+        ON CONFLICT (album_key) DO UPDATE SET
+            itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_albums.itunes_collection_id),
+            album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_albums.album_name),
+            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_albums.artist_name),
+            release_year = COALESCE(EXCLUDED.release_year, music_albums.release_year),
+            release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_albums.release_date),
+            genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_albums.genre),
+            track_count = COALESCE(EXCLUDED.track_count, music_albums.track_count),
+            total_duration_ms = COALESCE(EXCLUDED.total_duration_ms, music_albums.total_duration_ms),
+            artwork_remote_url = COALESCE(NULLIF(EXCLUDED.artwork_remote_url, ''), music_albums.artwork_remote_url),
+            artwork_filename = COALESCE(NULLIF(EXCLUDED.artwork_filename, ''), music_albums.artwork_filename),
+            apple_album_url = COALESCE(NULLIF(EXCLUDED.apple_album_url, ''), music_albums.apple_album_url),
+            copyright = COALESCE(NULLIF(EXCLUDED.copyright, ''), music_albums.copyright),
+            tracks_synced = CASE
+                WHEN EXCLUDED.tracks_synced = 1 OR music_albums.tracks_synced = 1 THEN 1
+                ELSE 0
+            END,
+            updated_at = EXCLUDED.updated_at
+    """
+
+    def _opt_int(val):
+        try:
+            return int(val) if val is not None and val != "" else None
+        except (TypeError, ValueError):
+            return None
+
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            sql,
+            (
+                str(album["album_key"]).strip(),
+                (str(album["itunes_collection_id"]).strip() if album.get("itunes_collection_id") else None),
+                str(album["album_name"]).strip(),
+                (str(album.get("artist_name") or "Unknown Artist").strip()),
+                _opt_int(album.get("release_year")),
+                (album.get("release_date") or "").strip() or None,
+                (album.get("genre") or "").strip() or None,
+                _opt_int(album.get("track_count")),
+                _opt_int(album.get("total_duration_ms")),
+                (album.get("artwork_remote_url") or "").strip() or None,
+                (album.get("artwork_filename") or "").strip() or None,
+                (album.get("apple_album_url") or "").strip() or None,
+                (album.get("copyright") or "").strip() or None,
+                1 if album.get("tracks_synced") else 0,
+                now,
+            ),
+        )
+    return True
+
+
+def get_music_album(album_key=None, itunes_collection_id=None):
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        if album_key:
+            cur.execute(
+                f"SELECT * FROM {CACHE_SCHEMA}.music_albums WHERE album_key = {p} LIMIT 1",
+                (str(album_key).strip(),),
+            )
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+        if itunes_collection_id:
+            cur.execute(
+                f"SELECT * FROM {CACHE_SCHEMA}.music_albums WHERE itunes_collection_id = {p} LIMIT 1",
+                (str(itunes_collection_id).strip(),),
+            )
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+    return None
+
+
+def fetch_album_tracks(album_key):
+    if not album_key:
+        return []
+    p = _ph()
+    sql = f"""
+        SELECT
+            mt.*,
+            mv.title AS movie_title
+        FROM {CACHE_SCHEMA}.music_tracks mt
+        LEFT JOIN {CACHE_SCHEMA}.movies mv ON mv.id = mt.movie_id
+        WHERE mt.album_key = {p}
+        ORDER BY
+            COALESCE(mt.disc_number, 1) ASC,
+            COALESCE(mt.track_number, 999) ASC,
+            mt.title ASC
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(album_key).strip(),))
+        return [dict(r) for r in cur.fetchall()]
+
+
+def fetch_movie_ost_tracks(movie_id):
+    if not movie_id:
+        return []
+    p = _ph()
+    sql = f"""
+        SELECT
+            mt.*,
+            mv.title AS movie_title
+        FROM {CACHE_SCHEMA}.music_tracks mt
+        LEFT JOIN {CACHE_SCHEMA}.movies mv ON mv.id = mt.movie_id
+        WHERE mt.movie_id = {p}
+        ORDER BY
+            COALESCE(mt.disc_number, 1) ASC,
+            COALESCE(mt.track_number, 999) ASC,
+            mt.title ASC
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (int(movie_id),))
         return [dict(r) for r in cur.fetchall()]

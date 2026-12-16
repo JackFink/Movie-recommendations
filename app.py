@@ -1845,6 +1845,31 @@ def api_music_track_resolve_video(track_key):
     return jsonify(resolved)
 
 
+@app.route("/api/music/tracks/<track_key>/album", methods=["GET", "OPTIONS"])
+def api_music_track_album(track_key):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    clean_key = (track_key or "").strip()
+    if not clean_key:
+        return jsonify({"error": "유효한 track_key가 필요합니다."}), 400
+
+    album_data = music_client.get_or_sync_track_album(clean_key)
+    if not album_data:
+        return jsonify({"error": "해당 음원 또는 앨범 정보를 찾을 수 없습니다."}), 404
+
+    return jsonify(
+        {
+            "album": album_data["album"],
+            "tracks": album_data["tracks"],
+            "selected_track_key": album_data["selected_track_key"],
+            "cached": album_data["cached"],
+            "catalog_stats": db.get_music_catalog_stats(),
+        }
+    )
+
+
 if __name__ == "__main__":
     ensure_db_ready()
     port = int(os.getenv("PORT", "5000"))

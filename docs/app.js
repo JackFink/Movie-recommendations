@@ -118,6 +118,11 @@
         musicChartItems: [],
         musicCatalogStats: { total_tracks: 0, total_artists: 0, total_albums: 0, years: [] },
         musicCatalogItems: [],
+        activeMusicAlbum: null,
+        activeAlbumTracks: [],
+        activeAlbumTrackKey: '',
+        albumPlayMode: 'video',
+        albumPlaySeq: 0,
     };
 
     const els = {
@@ -307,6 +312,10 @@
         musicCatalogYearSelect: document.getElementById('musicCatalogYearSelect'),
         musicCatalogSummaryBar: document.getElementById('musicCatalogSummaryBar'),
         musicCatalogListBody: document.getElementById('musicCatalogListBody'),
+        musicAlbumModal: document.getElementById('musicAlbumModal'),
+        musicAlbumModalTitle: document.getElementById('musicAlbumModalTitle'),
+        musicAlbumModalBody: document.getElementById('musicAlbumModalBody'),
+        closeMusicAlbumModalBtn: document.getElementById('closeMusicAlbumModalBtn'),
     };
 
     if (els.apiBaseInput) {
@@ -940,6 +949,7 @@
             els.movieDetailModal,
             els.personFilmographyModal,
             els.musicCatalogModal,
+            els.musicAlbumModal,
         ].some((m) => m && m.classList.contains('open'));
     }
 
@@ -2764,7 +2774,7 @@
                         data-label="${escapeHtml(playLabel)}">${escapeHtml(item.title)}</button>
                     <div class="music-track-subline">
                         <span class="music-meta-artist">${escapeHtml(item.artist_name)}</span>
-                        ${albumText ? `<span class="music-meta-sep" aria-hidden="true">·</span><span class="music-meta-album">${albumText}</span>` : ''}
+                        ${albumText ? `<span class="music-meta-sep" aria-hidden="true">·</span><button type="button" class="music-track-title-btn js-play-music-track" style="font-size:0.79rem;font-weight:500;color:var(--text-secondary);" data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}" data-label="${escapeHtml(playLabel)}" title="앨범 전체 수록곡 보기">${albumText}</button>` : ''}
                         ${yearHtml}
                         ${genreHtml}
                         ${movieBtnHtml}
@@ -2848,12 +2858,297 @@
         }
     }
 
+    function stopAlbumModalMedia() {
+        state.albumPlaySeq += 1;
+        const iframeEl = document.getElementById('albumVideoIframe');
+        if (iframeEl) iframeEl.src = '';
+        const audioEl = document.getElementById('albumAudioPlayer');
+        if (audioEl) {
+            try { audioEl.pause(); } catch (e) {}
+            audioEl.removeAttribute('src');
+        }
+    }
+
+    function closeMusicAlbumModal() {
+        stopAlbumModalMedia();
+        if (els.musicAlbumModal) {
+            els.musicAlbumModal.classList.remove('open');
+        }
+    }
+
+    function buildAlbumHeaderPlatformIconsHtml(album) {
+        const rawLinks = Array.isArray(album.platform_links) ? album.platform_links : [];
+        const customized = rawLinks.map((pf) => {
+            if (pf.id === 'apple_music' && album.apple_album_url) {
+                return Object.assign({}, pf, { url: album.apple_album_url });
+            }
+            return pf;
+        });
+        return buildMusicPlatformIconsHtml(customized);
+    }
+
+    function renderMusicAlbumModalContent() {
+        if (!els.musicAlbumModalBody || !state.activeMusicAlbum) return;
+        const alb = state.activeMusicAlbum;
+        const tracks = state.activeAlbumTracks || [];
+        if (els.musicAlbumModalTitle) {
+            els.musicAlbumModalTitle.textContent = `${alb.album_name} — 앨범 전체 목록 (${tracks.length}곡)`;
+        }
+
+        const hasCover = Boolean(alb.artwork_cache_url || alb.artwork_remote_url);
+        const coverHtml = hasCover
+            ? `<img class="album-hero-cover-img" ${mediaImgAttrs(alb.artwork_cache_url, alb.artwork_remote_url)} alt="${escapeHtml(alb.album_name)} 앨범 커버">`
+            : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:2rem;color:var(--text-muted);" aria-hidden="true">♪</span>`;
+
+        const metaChips = [];
+        if (alb.genre) metaChips.push(escapeHtml(alb.genre));
+        if (alb.release_year) metaChips.push(`${escapeHtml(String(alb.release_year))}년`);
+        if (alb.release_date) metaChips.push(`발매 ${escapeHtml(alb.release_date)}`);
+
+        const statsLine = [
+            `총 ${tracks.length}곡`,
+            alb.total_duration_label ? alb.total_duration_label : '',
+        ].filter(Boolean).join(' · ');
+
+        const hasAnyPreview = tracks.some((t) => Boolean(t.preview_url));
+
+        const tracksHtml = tracks.map((t, idx) => {
+            const trkNum = t.track_number || (idx + 1);
+            const isPlaying = t.track_key === state.activeAlbumTrackKey;
+            const durText = t.duration_label || '';
+            return `
+                <div class="album-track-item ${isPlaying ? 'playing' : ''}" data-album-track-key="${escapeHtml(t.track_key)}">
+                    <span class="album-trk-num">${isPlaying ? '▶' : escapeHtml(String(trkNum))}</span>
+                    <button type="button" class="album-trk-select-btn js-select-album-track" data-track-key="${escapeHtml(t.track_key)}">
+                        <span class="album-trk-title">${escapeHtml(t.title)}</span>
+                        <span class="album-trk-artist">${escapeHtml(t.artist_name)}</span>
+                    </button>
+                    <span class="album-trk-duration">${escapeHtml(durText)}</span>
+                    <div class="music-platform-icons" role="group" aria-label="${escapeHtml(t.title)} 스트리밍 바로가기">
+                        ${buildMusicPlatformIconsHtml(t.platform_links)}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        els.musicAlbumModalBody.innerHTML = `
+            <div class="album-detail-hero">
+                <div class="album-hero-cover-wrap">${coverHtml}</div>
+                <div class="album-hero-info">
+                    <div class="album-hero-badges">${metaChips.join(' · ')}</div>
+                    <h3 class="album-hero-title">${escapeHtml(alb.album_name)}</h3>
+                    <div class="album-hero-artist">${escapeHtml(alb.artist_name)}</div>
+                    <div class="album-hero-stats">${escapeHtml(statsLine)}</div>
+                    <div class="album-hero-platforms" role="group" aria-label="앨범 스트리밍 서비스 바로가기">
+                        ${buildAlbumHeaderPlatformIconsHtml(alb)}
+                    </div>
+                </div>
+            </div>
+
+            <div class="album-player-box">
+                <div class="album-player-topbar">
+                    <div class="album-now-playing">
+                        <span class="album-now-badge">재생 중</span>
+                        <span id="albumNowPlayingLabel">곡을 준비하는 중...</span>
+                    </div>
+                    <div class="album-player-controls">
+                        <button type="button" id="albumPrevTrackBtn" class="btn-mini" title="이전 트랙">⏮ 이전</button>
+                        <button type="button" id="albumNextTrackBtn" class="btn-mini" title="다음 트랙">다음 ⏭</button>
+                        <div class="album-mode-switch" role="group" aria-label="재생 방식 전환">
+                            <button type="button" class="chip js-album-play-mode ${state.albumPlayMode === 'video' ? 'active' : ''}" data-mode="video">전곡 영상·음원</button>
+                            ${hasAnyPreview ? `<button type="button" class="chip js-album-play-mode ${state.albumPlayMode === 'audio' ? 'active' : ''}" data-mode="audio">연속 미리듣기</button>` : ''}
+                        </div>
+                    </div>
+                </div>
+
+                <div id="albumVideoPane" class="album-video-wrap" style="display:${state.albumPlayMode === 'video' ? 'block' : 'none'};">
+                    <iframe id="albumVideoIframe" src="" title="앨범 수록곡 플레이어"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowfullscreen></iframe>
+                </div>
+
+                <div id="albumAudioPane" class="album-audio-wrap" style="display:${state.albumPlayMode === 'audio' ? 'flex' : 'none'};">
+                    <audio id="albumAudioPlayer" controls preload="auto"></audio>
+                    <span id="albumAudioHint" class="album-audio-hint">한 트랙 재생이 끝나면 앨범 다음 수록곡으로 자동 넘어갑니다.</span>
+                </div>
+            </div>
+
+            <div class="album-tracklist-header">
+                <span>수록곡 목록 (${tracks.length}곡 · 곡을 클릭하면 즉시 전환 재생)</span>
+                <span>시간 · 바로가기</span>
+            </div>
+
+            <div id="albumTracklistWrap" class="album-tracklist">
+                ${tracksHtml}
+            </div>
+
+            ${alb.copyright ? `<div class="album-copyright-foot">${escapeHtml(alb.copyright)}</div>` : ''}
+        `;
+
+        const audioEl = document.getElementById('albumAudioPlayer');
+        if (audioEl) {
+            audioEl.addEventListener('ended', () => {
+                stepAlbumTrack(1);
+            });
+        }
+    }
+
+    async function activateAlbumTrackPlayback(trackKey, modeOverride = null) {
+        const tracks = state.activeAlbumTracks || [];
+        if (tracks.length === 0) return;
+
+        const target = tracks.find((t) => t.track_key === trackKey) || tracks[0];
+        state.activeAlbumTrackKey = target.track_key;
+        if (modeOverride) {
+            state.albumPlayMode = modeOverride;
+        }
+
+        const seq = ++state.albumPlaySeq;
+        const trkIdx = tracks.findIndex((t) => t.track_key === target.track_key);
+        const trkNum = target.track_number || (trkIdx + 1);
+
+        // 트랙 하이라이트 및 번호/재생 기호 업데이트
+        if (els.musicAlbumModalBody) {
+            els.musicAlbumModalBody.querySelectorAll('.album-track-item').forEach((row, i) => {
+                const key = row.dataset.albumTrackKey;
+                const isCur = key === target.track_key;
+                row.classList.toggle('playing', isCur);
+                const numEl = row.querySelector('.album-trk-num');
+                if (numEl) {
+                    const rowTrack = tracks[i];
+                    const n = (rowTrack && rowTrack.track_number) || (i + 1);
+                    numEl.textContent = isCur ? '▶' : String(n);
+                }
+                if (isCur && row.scrollIntoView) {
+                    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                }
+            });
+
+            els.musicAlbumModalBody.querySelectorAll('.js-album-play-mode').forEach((b) => {
+                b.classList.toggle('active', b.dataset.mode === state.albumPlayMode);
+            });
+        }
+
+        const nowLabel = document.getElementById('albumNowPlayingLabel');
+        if (nowLabel) {
+            nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
+        }
+
+        const videoPane = document.getElementById('albumVideoPane');
+        const audioPane = document.getElementById('albumAudioPane');
+        const iframeEl = document.getElementById('albumVideoIframe');
+        const audioEl = document.getElementById('albumAudioPlayer');
+
+        let effectiveMode = state.albumPlayMode;
+        if (effectiveMode === 'audio' && !target.preview_url) {
+            effectiveMode = 'video';
+        }
+
+        if (effectiveMode === 'audio' && target.preview_url) {
+            if (iframeEl) iframeEl.src = '';
+            if (videoPane) videoPane.style.display = 'none';
+            if (audioPane) audioPane.style.display = 'flex';
+            if (audioEl) {
+                audioEl.src = target.preview_url;
+                audioEl.play().catch(() => {});
+            }
+            return;
+        }
+
+        // 기본 'video' 모드: 공식 YouTube 전곡 영상·음원 내장 재생
+        if (audioEl) {
+            try { audioEl.pause(); } catch (e) {}
+            audioEl.removeAttribute('src');
+        }
+        if (audioPane) audioPane.style.display = 'none';
+        if (videoPane) videoPane.style.display = 'block';
+
+        let ytId = (target.youtube_video_id || '').trim();
+        if (!ytId) {
+            if (nowLabel) {
+                nowLabel.textContent = `${trkNum}. ${target.title} — 공식 음원 연결 중...`;
+            }
+            try {
+                const resolved = await apiFetch(`/api/music/tracks/${encodeURIComponent(target.track_key)}/video`);
+                if (seq !== state.albumPlaySeq) return;
+                if (resolved && resolved.youtube_video_id) {
+                    ytId = resolved.youtube_video_id;
+                    target.youtube_video_id = ytId;
+                }
+            } catch (err) {
+                if (seq !== state.albumPlaySeq) return;
+            }
+            if (nowLabel) {
+                nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
+            }
+        }
+
+        if (ytId && iframeEl) {
+            iframeEl.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
+            return;
+        }
+
+        // YouTube 쿼터 유예 등으로 영상 ID가 없을 때는 공식 오디오 미리듣기로 자동 무중단 전환
+        if (target.preview_url && audioEl) {
+            if (iframeEl) iframeEl.src = '';
+            if (videoPane) videoPane.style.display = 'none';
+            if (audioPane) audioPane.style.display = 'flex';
+            audioEl.src = target.preview_url;
+            audioEl.play().catch(() => {});
+        }
+    }
+
+    function stepAlbumTrack(delta) {
+        const tracks = state.activeAlbumTracks || [];
+        if (tracks.length === 0) return;
+        const curIdx = tracks.findIndex((t) => t.track_key === state.activeAlbumTrackKey);
+        const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + tracks.length) % tracks.length;
+        activateAlbumTrackPlayback(tracks[nextIdx].track_key);
+    }
+
+    async function openMusicAlbumModal(trackKey, fallbackYtId = '', fallbackLabel = '') {
+        if (!trackKey) return;
+        if (!els.musicAlbumModal || !els.musicAlbumModalBody) {
+            if (fallbackYtId) openVideoModal(fallbackYtId, fallbackLabel);
+            return;
+        }
+
+        closeVideoModal();
+        stopAlbumModalMedia();
+        if (els.musicAlbumModalTitle) {
+            els.musicAlbumModalTitle.textContent = '앨범 전체 수록곡 불러오는 중...';
+        }
+        els.musicAlbumModalBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:32px 0;">앨범의 전체 수록곡 목록과 플레이어를 준비하는 중...</p>';
+        els.musicAlbumModal.classList.add('open');
+
+        try {
+            const data = await apiFetch(`/api/music/tracks/${encodeURIComponent(trackKey)}/album`);
+            state.activeMusicAlbum = data.album;
+            state.activeAlbumTracks = data.tracks || [];
+            state.activeAlbumTrackKey = data.selected_track_key || trackKey;
+            if (data.catalog_stats) {
+                updateMusicCatalogStatsUI(data.catalog_stats);
+            }
+            renderMusicAlbumModalContent();
+            await activateAlbumTrackPlayback(state.activeAlbumTrackKey);
+            checkHealth();
+        } catch (err) {
+            if (fallbackYtId) {
+                closeMusicAlbumModal();
+                openVideoModal(fallbackYtId, fallbackLabel);
+                return;
+            }
+            els.musicAlbumModalBody.innerHTML = `<p style="color:#be123c;text-align:center;padding:24px 0;">${escapeHtml(err.message || '앨범 수록곡 정보를 불러오지 못했습니다.')}</p>`;
+        }
+    }
+
     async function handleMusicTrackAction(e) {
         const movieBtn = e.target.closest('.js-music-open-movie');
         if (movieBtn) {
             const mid = Number(movieBtn.dataset.movieId);
             if (mid) {
                 if (els.musicCatalogModal) els.musicCatalogModal.classList.remove('open');
+                closeMusicAlbumModal();
                 openMovieDetailModal(mid);
             }
             return;
@@ -2863,31 +3158,10 @@
         if (!playBtn) return;
 
         const existingYtId = (playBtn.dataset.ytId || '').trim();
-        const label = playBtn.dataset.label || '음악 영상 재생';
+        const label = playBtn.dataset.label || '음악 재생';
         const trackKey = (playBtn.dataset.trackKey || '').trim();
 
-        if (existingYtId) {
-            openVideoModal(existingYtId, label);
-            return;
-        }
-
-        if (trackKey) {
-            try {
-                const resolved = await apiFetch(`/api/music/tracks/${encodeURIComponent(trackKey)}/video`);
-                if (resolved && resolved.youtube_video_id) {
-                    document.querySelectorAll(`[data-track-key="${CSS.escape ? CSS.escape(trackKey) : trackKey}"] .js-play-music-track`).forEach((btn) => {
-                        btn.dataset.ytId = resolved.youtube_video_id;
-                    });
-                    openVideoModal(resolved.youtube_video_id, resolved.title || label);
-                    return;
-                }
-            } catch (err) {
-                // YouTube 할당량 유예 시 유튜브 뮤직 검색으로 폴백
-            }
-        }
-
-        const fallbackUrl = `https://music.youtube.com/search?q=${encodeURIComponent(label)}`;
-        window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+        await openMusicAlbumModal(trackKey, existingYtId, label);
     }
 
     async function loadMusicCatalogModalList() {
@@ -2940,7 +3214,7 @@
 
     function exportMusicCatalogCsv() {
         const rows = state.musicCatalogItems || [];
-        const headers = ['title', 'artist_name', 'album_name', 'release_year', 'release_date', 'genre', 'source_provider', 'youtube_video_id', 'itunes_track_id'];
+        const headers = ['title', 'artist_name', 'album_name', 'track_number', 'disc_number', 'release_year', 'release_date', 'genre', 'source_provider', 'youtube_video_id', 'itunes_track_id', 'itunes_collection_id'];
         const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const lines = [headers.join(',')].concat(
             rows.map((r) => headers.map((h) => escapeCsv(r[h])).join(','))
@@ -2954,12 +3228,15 @@
             title: r.title,
             artist_name: r.artist_name,
             album_name: r.album_name,
+            track_number: r.track_number,
+            disc_number: r.disc_number,
             release_year: r.release_year,
             release_date: r.release_date,
             genre: r.genre,
             source_provider: r.source_provider,
             youtube_video_id: r.youtube_video_id,
             itunes_track_id: r.itunes_track_id,
+            itunes_collection_id: r.itunes_collection_id,
         }));
         triggerDownloadBlob('music_tracks_dataset.json', 'application/json;charset=utf-8;', JSON.stringify(rows, null, 2));
     }
@@ -3796,6 +4073,30 @@
     if (els.closeMusicCatalogModalBtn) {
         els.closeMusicCatalogModalBtn.addEventListener('click', () => els.musicCatalogModal.classList.remove('open'));
     }
+    if (els.closeMusicAlbumModalBtn) {
+        els.closeMusicAlbumModalBtn.addEventListener('click', closeMusicAlbumModal);
+    }
+    if (els.musicAlbumModalBody) {
+        els.musicAlbumModalBody.addEventListener('click', (e) => {
+            const trkBtn = e.target.closest('.js-select-album-track');
+            if (trkBtn && trkBtn.dataset.trackKey) {
+                activateAlbumTrackPlayback(trkBtn.dataset.trackKey);
+                return;
+            }
+            const modeBtn = e.target.closest('.js-album-play-mode');
+            if (modeBtn && modeBtn.dataset.mode && modeBtn.dataset.mode !== state.albumPlayMode) {
+                activateAlbumTrackPlayback(state.activeAlbumTrackKey, modeBtn.dataset.mode);
+                return;
+            }
+            if (e.target.closest('#albumPrevTrackBtn')) {
+                stepAlbumTrack(-1);
+                return;
+            }
+            if (e.target.closest('#albumNextTrackBtn')) {
+                stepAlbumTrack(1);
+            }
+        });
+    }
     if (els.openMusicCatalogBtn) {
         els.openMusicCatalogBtn.addEventListener('click', openMusicCatalogModal);
     }
@@ -3829,10 +4130,11 @@
         els.exportMusicJsonBtn.addEventListener('click', exportMusicCatalogJson);
     }
 
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal, els.musicCatalogModal].filter(Boolean).forEach((m) => {
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal, els.musicCatalogModal, els.musicAlbumModal].filter(Boolean).forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
+                else if (m === els.musicAlbumModal) closeMusicAlbumModal();
                 else m.classList.remove('open');
             }
         });
@@ -3841,6 +4143,7 @@
         if (e.key === 'Escape') {
             closeAccountSummaryPopover();
             closeVideoModal();
+            closeMusicAlbumModal();
             [els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal, els.musicCatalogModal].filter(Boolean).forEach((m) => m.classList.remove('open'));
         }
     });

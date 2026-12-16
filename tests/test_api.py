@@ -1006,34 +1006,188 @@ def test_music_track_on_demand_video_resolution(client, monkeypatch):
     assert calls["n"] == 1
 
 
+def test_music_album_full_tracklist_sync_and_db_accumulation(client, monkeypatch):
+    import db
+    import music_client
+
+    db.upsert_music_tracks(
+        [
+            {
+                "track_key": "itunes_6841269754",
+                "title": "Love is Blind",
+                "artist_name": "CODE KUNST & Jung Kook",
+                "album_name": "Prankstar",
+                "itunes_track_id": "6841269754",
+                "itunes_collection_id": "6841269747",
+                "release_year": 2026,
+                "release_date": "2026-12-03",
+                "genre": "K-Pop",
+                "youtube_video_id": "AbCdEf12345",
+                "source_provider": "youtube_kr",
+                "metadata_enriched": 1,
+            }
+        ]
+    )
+
+    lookup_calls = {"n": 0}
+
+    def fake_fetch_album(cid, preferred_country="US", clicked_track=None):
+        lookup_calls["n"] += 1
+        assert cid == "6841269747"
+        alb = {
+            "album_key": "itunes_alb_6841269747",
+            "itunes_collection_id": "6841269747",
+            "album_name": "Prankstar",
+            "artist_name": "CODE KUNST",
+            "release_year": 2026,
+            "release_date": "2026-12-03",
+            "genre": "K-Pop",
+            "track_count": 4,
+            "total_duration_ms": 626000,
+            "artwork_remote_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/prank/600x600bb.jpg",
+            "artwork_filename": "alb_6841269747.jpg",
+            "apple_album_url": "https://music.apple.com/kr/album/6841269747",
+            "copyright": "℗ 2026 AOMG",
+            "tracks_synced": 1,
+        }
+        trks = [
+            {
+                "track_key": "itunes_6841269750",
+                "title": "Pls",
+                "artist_name": "CODE KUNST",
+                "album_name": "Prankstar",
+                "album_key": "itunes_alb_6841269747",
+                "itunes_collection_id": "6841269747",
+                "track_number": 1,
+                "disc_number": 1,
+                "release_year": 2026,
+                "release_date": "2026-12-03",
+                "genre": "K-Pop",
+                "duration_ms": 22000,
+                "itunes_track_id": "6841269750",
+                "youtube_video_id": None,
+                "preview_url": "https://audio-ssl.itunes.apple.com/pls.m4a",
+                "source_provider": "itunes_album_us",
+                "metadata_enriched": 1,
+            },
+            {
+                "track_key": "itunes_6841269752",
+                "title": "Prankstar",
+                "artist_name": "CODE KUNST & DPR IAN",
+                "album_name": "Prankstar",
+                "album_key": "itunes_alb_6841269747",
+                "itunes_collection_id": "6841269747",
+                "track_number": 2,
+                "disc_number": 1,
+                "release_year": 2026,
+                "release_date": "2026-12-03",
+                "genre": "K-Pop",
+                "duration_ms": 238000,
+                "itunes_track_id": "6841269752",
+                "youtube_video_id": None,
+                "preview_url": "https://audio-ssl.itunes.apple.com/prankstar.m4a",
+                "source_provider": "itunes_album_us",
+                "metadata_enriched": 1,
+            },
+            {
+                "track_key": "itunes_6841269754",
+                "title": "Love is Blind",
+                "artist_name": "CODE KUNST & Jung Kook",
+                "album_name": "Prankstar",
+                "album_key": "itunes_alb_6841269747",
+                "itunes_collection_id": "6841269747",
+                "track_number": 3,
+                "disc_number": 1,
+                "release_year": 2026,
+                "release_date": "2026-12-03",
+                "genre": "K-Pop",
+                "duration_ms": 198000,
+                "itunes_track_id": "6841269754",
+                "youtube_video_id": clicked_track.get("youtube_video_id") if clicked_track else None,
+                "preview_url": "https://audio-ssl.itunes.apple.com/loveisblind.m4a",
+                "source_provider": "itunes_album_us",
+                "metadata_enriched": 1,
+            },
+            {
+                "track_key": "itunes_6841269756",
+                "title": "Kaylee",
+                "artist_name": "CODE KUNST & DIMO REX",
+                "album_name": "Prankstar",
+                "album_key": "itunes_alb_6841269747",
+                "itunes_collection_id": "6841269747",
+                "track_number": 4,
+                "disc_number": 1,
+                "release_year": 2026,
+                "release_date": "2026-12-03",
+                "genre": "K-Pop",
+                "duration_ms": 168000,
+                "itunes_track_id": "6841269756",
+                "youtube_video_id": None,
+                "preview_url": "https://audio-ssl.itunes.apple.com/kaylee.m4a",
+                "source_provider": "itunes_album_us",
+                "metadata_enriched": 1,
+            },
+        ]
+        return alb, trks
+
+    monkeypatch.setattr(music_client, "fetch_itunes_album_by_collection_id", fake_fetch_album)
+
+    r1 = client.get("/api/music/tracks/itunes_6841269754/album")
+    assert r1.status_code == 200
+    d1 = r1.get_json()
+    assert d1["cached"] is False
+    assert lookup_calls["n"] == 1
+    assert d1["selected_track_key"] == "itunes_6841269754"
+    assert d1["album"]["album_name"] == "Prankstar"
+    assert d1["album"]["track_count"] == 4
+    assert len(d1["tracks"]) == 4
+    assert [t["track_number"] for t in d1["tracks"]] == [1, 2, 3, 4]
+    trk3 = d1["tracks"][2]
+    assert trk3["title"] == "Love is Blind"
+    assert trk3["youtube_video_id"] == "AbCdEf12345"
+    assert trk3["duration_label"] == "3:18"
+    assert len(trk3["platform_links"]) == 8
+    # 앨범 1회 클릭으로 수록곡 4곡 전체가 music_tracks 데이터셋에 축적됨
+    assert d1["catalog_stats"]["total_tracks"] == 4
+
+    # 2회차 클릭 시 외부 API 호출 0회로 DB 캐시 즉시 응답
+    r2 = client.get("/api/music/tracks/itunes_6841269754/album")
+    assert r2.status_code == 200
+    d2 = r2.get_json()
+    assert d2["cached"] is True
+    assert lookup_calls["n"] == 1
+    assert len(d2["tracks"]) == 4
+
+
 def test_music_chart_ui_and_icon_only_shortcuts(client):
     # 1) 영화 메인 페이지(index.html): 최상단 헤더 바로 아래(위치 1)에 영화/음악 탭 바가 있고 음악 섹션은 분리되어 제거됨
     res_index = client.get("/")
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=22" in index_html
-    assert "./app.js?v=22" in index_html
+    assert "./styles.css?v=23" in index_html
+    assert "./app.js?v=23" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
     assert 'id="navTabMusicLink" href="./music.html" class="domain-tab-link"' in index_html
     assert 'id="musicChartSection"' not in index_html
     assert 'id="musicCatalogModal"' not in index_html
+    assert 'id="musicAlbumModal"' not in index_html
 
     idx_header_end = index_html.index("</header>")
     idx_domain_nav = index_html.index('id="primaryDomainNav"')
     idx_first_slider = index_html.index('id="upcomingSingleSliderSection"')
     assert idx_header_end < idx_domain_nav < idx_first_slider
 
-    # 2) 별도 음악 전용 페이지(music.html 및 /music): 동일 최상단 타이틀 유지 + 위치 1 탭 바 + 음악 순위/데이터셋 모달 단독 구성
+    # 2) 별도 음악 전용 페이지(music.html 및 /music): 동일 최상단 타이틀 유지 + 위치 1 탭 바 + 음악 순위/데이터셋/앨범 전곡 모달 구성
     for path in ("/music.html", "/music"):
         res_music = client.get(path)
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=22" in music_html
-        assert "./app.js?v=22" in music_html
+        assert "./styles.css?v=23" in music_html
+        assert "./app.js?v=23" in music_html
         assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
         assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
@@ -1042,6 +1196,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert 'id="musicChartTabs"' in music_html
         assert 'id="musicChartGrid"' in music_html
         assert 'id="musicCatalogModal"' in music_html
+        assert 'id="musicAlbumModal"' in music_html
+        assert 'id="musicAlbumModalBody"' in music_html
         assert 'id="exportMusicCsvBtn"' in music_html
         assert 'id="exportMusicJsonBtn"' in music_html
         assert 'id="upcomingSingleSliderSection"' not in music_html
@@ -1061,7 +1217,11 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
 
     assert ".domain-tab-nav {" in css
     assert ".domain-tab-link.active {" in css
+    assert ".album-track-item.playing {" in css
     assert "syncDomainNavLinks" in js
+    assert "openMusicAlbumModal" in js
+    assert "activateAlbumTrackPlayback" in js
+    assert "stepAlbumTrack" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

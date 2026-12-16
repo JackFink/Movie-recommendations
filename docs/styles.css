@@ -3024,6 +3024,275 @@ select.field-control option {
     padding-right: 4px;
 }
 
+/* -------------------------
+   앨범 전체 수록곡 목록 및 통합 재생 모달 (Apple Music 앨범 뷰 참고)
+   ------------------------- */
+.album-modal-card {
+    max-width: 920px;
+    width: min(920px, 95vw);
+}
+
+.album-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.album-detail-hero {
+    display: grid;
+    grid-template-columns: 156px minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.album-hero-cover-wrap {
+    width: 156px;
+    height: 156px;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    flex-shrink: 0;
+}
+
+.album-hero-cover-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.album-hero-info {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.album-hero-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.album-hero-title {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.28;
+    letter-spacing: -0.02em;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+}
+
+.album-hero-artist {
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: var(--accent-crimson);
+}
+
+.album-hero-stats {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.album-hero-platforms {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.album-player-box {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    background: rgba(15, 23, 42, 0.02);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.album-player-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.album-now-playing {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.album-now-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--accent-crimson);
+    color: #ffffff;
+    flex-shrink: 0;
+}
+
+.album-player-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.album-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.album-video-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 290px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: #0f172a;
+}
+
+.album-video-wrap iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+}
+
+.album-audio-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.album-audio-wrap audio {
+    width: 100%;
+    height: 38px;
+}
+
+.album-audio-hint {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+
+.album-tracklist-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    padding: 0 6px;
+}
+
+.album-tracklist {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 38vh;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.album-track-item {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 48px auto;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.album-track-item:hover {
+    border-color: var(--border-subtle);
+    background: rgba(15, 23, 42, 0.025);
+}
+
+.album-track-item.playing {
+    border-color: var(--accent-crimson);
+    background: rgba(225, 29, 72, 0.05);
+}
+
+.album-trk-num {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.album-track-item.playing .album-trk-num {
+    color: var(--accent-crimson);
+}
+
+.album-trk-select-btn {
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.album-trk-title {
+    font-size: 0.91rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.32;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+}
+
+.album-track-item.playing .album-trk-title {
+    font-weight: 700;
+    color: var(--accent-crimson);
+}
+
+.album-trk-artist {
+    font-size: 0.77rem;
+    color: var(--text-secondary);
+}
+
+.album-trk-duration {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.album-copyright-foot {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+}
+
 @media (max-width: 980px) {
     .music-chart-grid {
         grid-template-columns: 1fr;
@@ -3133,5 +3402,30 @@ select.field-control option {
 
     .music-catalog-filter-row {
         grid-template-columns: 1fr;
+    }
+
+    .album-detail-hero {
+        grid-template-columns: 104px minmax(0, 1fr);
+        gap: 12px;
+    }
+
+    .album-hero-cover-wrap {
+        width: 104px;
+        height: 104px;
+    }
+
+    .album-hero-title {
+        font-size: 1.15rem;
+    }
+
+    .album-track-item {
+        grid-template-columns: 28px minmax(0, 1fr) 42px;
+    }
+
+    .album-track-item .music-platform-icons {
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(8, 28px);
+        justify-content: start;
+        padding-top: 4px;
     }
 }
