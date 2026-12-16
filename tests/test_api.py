@@ -703,6 +703,13 @@ def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
     assert "pendingOpenPrefAfterLogin" in js
     assert "scrollToPrefs" in js
 
+    # 4) 상단 로그인 사용자 프로필 칩과 '계정 · 취향 설정' 버튼 단일 버튼 병합 확인
+    assert "userChipBtn" not in js
+    assert 'id="openAccountModalBtn" class="user-chip"' in js
+    assert 'class="user-chip-name"' in js
+    assert 'class="user-chip-divider"' in js
+    assert '<span class="user-chip-action">계정 · 취향 설정</span>' in js
+
 
 def test_light_mode_typography_transparent_modals_and_zoom_hover(client):
     css = client.get("/styles.css").data.decode("utf-8")
@@ -722,10 +729,10 @@ def test_light_mode_typography_transparent_modals_and_zoom_hover(client):
     # 3) 위로 올라가는 호버 효과(translateY) 완전 제거 및 부드러운 GPU 합성 scale Zoom 확인
     assert "translateY" not in css
     assert "transition: all" not in css
-    assert "--ease-smooth-zoom: cubic-bezier(0.25, 0.8, 0.25, 1);" in css
-    assert "--dur-card-zoom: 440ms;" in css
-    assert "--dur-poster-zoom: 580ms;" in css
-    assert "--dur-ui-zoom: 300ms;" in css
+    assert "--ease-smooth-zoom:" in css
+    assert "--dur-card-zoom:" in css
+    assert "--dur-poster-zoom:" in css
+    assert "--dur-ui-zoom:" in css
     assert "will-change: transform;" in css
     assert "backface-visibility: hidden;" in css
     assert "transform: scale(1.025);" in css

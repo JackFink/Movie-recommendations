@@ -291,14 +291,14 @@
                 ? `<img class="user-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
                 : `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
             els.authActionArea.innerHTML = `
-                <button type="button" id="userChipBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 · 취향 설정 열기)">
+                <button type="button" id="openAccountModalBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 · 취향 설정 열기)">
                     ${avatarHtml}
-                    <span>${escapeHtml(name)}</span>
+                    <span class="user-chip-name">${escapeHtml(name)}</span>
+                    <span class="user-chip-divider" aria-hidden="true"></span>
+                    <span class="user-chip-action">계정 · 취향 설정</span>
                 </button>
-                <button type="button" id="openAccountModalBtn" class="btn btn-accent-outline">계정 · 취향 설정</button>
                 <button type="button" id="logoutBtn" class="btn">로그아웃</button>
             `;
-            document.getElementById('userChipBtn').addEventListener('click', () => openAccountModal());
             document.getElementById('openAccountModalBtn').addEventListener('click', () => openAccountModal());
             document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         } else {

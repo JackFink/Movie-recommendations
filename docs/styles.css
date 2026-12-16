@@ -20,7 +20,7 @@
     --ease-smooth-zoom: cubic-bezier(0.25, 0.8, 0.25, 1);
     --dur-card-zoom: 440ms;
     --dur-poster-zoom: 580ms;
-    --dur-ui-zoom: 300ms;
+    --dur-ui-zoom: 700ms;
 }
 
 * {
@@ -43,7 +43,9 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-button, select, input {
+button,
+select,
+input {
     font-family: inherit;
     font-size: 0.92rem;
 }
@@ -210,13 +212,45 @@ a:focus-visible {
 .user-chip {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
+    gap: 9px;
+    padding: 6px 13px;
     min-height: 42px;
     border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
+    background: rgba(225, 29, 72, 0.06);
+    border: 1px solid rgba(225, 29, 72, 0.45);
     font-size: 0.85rem;
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--text-primary);
+    transform: scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 240ms ease, background-color 240ms ease;
+}
+
+.user-chip:hover {
+    border-color: var(--accent-crimson);
+    background: rgba(225, 29, 72, 0.12);
+    transform: scale(1.02);
+}
+
+.user-chip-name {
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.user-chip-divider {
+    width: 1px;
+    height: 15px;
+    background: rgba(225, 29, 72, 0.32);
+    flex-shrink: 0;
+}
+
+.user-chip-action {
+    font-weight: 600;
+    font-size: 0.83rem;
+    color: #be123c;
 }
 
 .user-avatar {
@@ -1244,22 +1278,6 @@ select.field-control option {
 }
 
 /* 계정 관리 모달 */
-.user-chip {
-    cursor: pointer;
-    font-family: inherit;
-    color: var(--text-primary);
-    transform: scale(1);
-    transform-origin: center center;
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 240ms ease, background-color 240ms ease;
-}
-
-.user-chip:hover {
-    border-color: var(--border-strong);
-    transform: scale(1.02);
-}
-
 .account-modal-body {
     display: flex;
     flex-direction: column;
@@ -1958,7 +1976,10 @@ select.field-control option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
+
+    *,
+    *::before,
+    *::after {
         transition: none !important;
         animation: none !important;
     }
@@ -1968,12 +1989,15 @@ select.field-control option {
     .page-shell {
         padding: 16px 14px 48px;
     }
+
     .brand-group h1 {
         font-size: 1.35rem;
     }
+
     .detail-hero {
         grid-template-columns: 1fr;
     }
+
     .detail-poster {
         max-width: 190px;
         margin: 0 auto;
