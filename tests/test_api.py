@@ -784,10 +784,12 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ott_sec_idx < ott_prev_idx < ott_track_idx < ott_next_idx < rec_wrap_idx < movie_grid_idx
     assert "slider-arrows-pair" not in html
 
-    # 2) 세로로 긴 투명 직사각형 화살표 영역 + 크고 두꺼운 SVG 화살표 + 이미지 호버 확대 제거 + 하단 1/N 숫자 카운터 확인
+    # 2) 세로로 긴 투명 직사각형 화살표 영역 + 각진(miter/square) 두꺼운 SVG 화살표 + 개봉일/제목 2배 확대 + 무테두리 넓은 자간 1/N 카운터 확인
     assert 'id="upcomingDotsWrap"' not in html
     assert 'id="upcomingIndexCounter" class="hero-overlay-counter"' in html
     assert 'stroke-width="4"' in html
+    assert 'stroke-linejoin="miter"' in html
+    assert 'stroke-linecap="square"' in html
     assert 'class="arrow-chevron-svg"' in html
 
     arrow_idx = css.index(".slider-overlay-arrow {")
@@ -796,6 +798,15 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert "border-radius: 0;" in arrow_block
     assert "background: transparent !important;" in arrow_block
     assert ".single-upcoming-slide:hover .hero-slide-img" not in css
+
+    date_idx = css.index(".hero-overlay-date {")
+    assert "font-size: 1.76rem;" in css[date_idx : date_idx + 200]
+    title_idx = css.index(".hero-overlay-title {")
+    assert "font-size: 3.3rem;" in css[title_idx : title_idx + 200]
+    counter_idx = css.index(".hero-overlay-counter {")
+    counter_block = css[counter_idx : counter_idx + 380]
+    assert "border: 0;" in counter_block
+    assert "letter-spacing: 0.22em;" in counter_block
 
     assert ".upcoming-hero-slider {" in css
     assert ".hero-slide-img {" in css
