@@ -71,6 +71,12 @@ def serve_index():
     return send_from_directory(DOCS_DIR, "index.html")
 
 
+@app.route("/music", methods=["GET"])
+@app.route("/music.html", methods=["GET"])
+def serve_music_page():
+    return send_from_directory(DOCS_DIR, "music.html")
+
+
 def _get_client_id():
     cid = (
         request.args.get("client_id")

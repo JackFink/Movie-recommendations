@@ -93,6 +93,47 @@ a:focus-visible {
     margin-top: 4px;
 }
 
+.domain-tab-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px 10px;
+    margin-bottom: 12px;
+}
+
+.domain-tab-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 84px;
+    padding: 8px 22px;
+    border-radius: 999px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    transition: transform 220ms var(--ease-smooth-zoom), border-color 180ms ease, color 180ms ease, background-color 180ms ease;
+}
+
+.domain-tab-link:hover {
+    transform: scale(1.04);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+}
+
+.domain-tab-link.active {
+    background: var(--text-primary);
+    color: #ffffff;
+    border-color: var(--text-primary);
+}
+
+.domain-tab-link.active:hover {
+    color: #ffffff;
+}
+
 .header-actions {
     display: flex;
     flex-wrap: wrap;
@@ -2671,6 +2712,10 @@ select.field-control option {
     padding: 4px 0 8px;
     background: transparent;
     border: 0;
+}
+
+.music-chart-section.music-standalone-section {
+    margin-top: 6px;
 }
 
 .music-header-row {

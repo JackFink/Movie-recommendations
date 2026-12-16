@@ -1007,29 +1007,61 @@ def test_music_track_on_demand_video_resolution(client, monkeypatch):
 
 
 def test_music_chart_ui_and_icon_only_shortcuts(client):
-    res_html = client.get("/")
-    assert res_html.status_code == 200
-    html = res_html.get_data(as_text=True)
+    # 1) 영화 메인 페이지(index.html): 최상단 헤더 바로 아래(위치 1)에 영화/음악 탭 바가 있고 음악 섹션은 분리되어 제거됨
+    res_index = client.get("/")
+    assert res_index.status_code == 200
+    index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=21" in html
-    assert "./app.js?v=21" in html
-    assert 'id="musicChartSection"' in html
-    assert 'id="musicChartTabs"' in html
-    assert 'id="musicChartGrid"' in html
-    assert 'id="musicCatalogModal"' in html
-    assert 'id="exportMusicCsvBtn"' in html
-    assert 'id="exportMusicJsonBtn"' in html
+    assert "./styles.css?v=22" in index_html
+    assert "./app.js?v=22" in index_html
+    assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
+    assert 'id="primaryDomainNav"' in index_html
+    assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
+    assert 'id="navTabMusicLink" href="./music.html" class="domain-tab-link"' in index_html
+    assert 'id="musicChartSection"' not in index_html
+    assert 'id="musicCatalogModal"' not in index_html
 
-    ott_idx = html.index('id="mainSliderSection"')
-    music_idx = html.index('id="musicChartSection"')
-    rec_idx = html.index('id="recommendControlsWrap"')
-    assert ott_idx < music_idx < rec_idx
+    idx_header_end = index_html.index("</header>")
+    idx_domain_nav = index_html.index('id="primaryDomainNav"')
+    idx_first_slider = index_html.index('id="upcomingSingleSliderSection"')
+    assert idx_header_end < idx_domain_nav < idx_first_slider
+
+    # 2) 별도 음악 전용 페이지(music.html 및 /music): 동일 최상단 타이틀 유지 + 위치 1 탭 바 + 음악 순위/데이터셋 모달 단독 구성
+    for path in ("/music.html", "/music"):
+        res_music = client.get(path)
+        assert res_music.status_code == 200
+        music_html = res_music.get_data(as_text=True)
+
+        assert "./styles.css?v=22" in music_html
+        assert "./app.js?v=22" in music_html
+        assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
+        assert 'id="primaryDomainNav"' in music_html
+        assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
+        assert 'id="navTabMusicLink" href="./music.html" class="domain-tab-link active"' in music_html
+        assert 'id="musicChartSection"' in music_html
+        assert 'id="musicChartTabs"' in music_html
+        assert 'id="musicChartGrid"' in music_html
+        assert 'id="musicCatalogModal"' in music_html
+        assert 'id="exportMusicCsvBtn"' in music_html
+        assert 'id="exportMusicJsonBtn"' in music_html
+        assert 'id="upcomingSingleSliderSection"' not in music_html
+        assert 'id="mainSliderSection"' not in music_html
+        assert 'id="movieContainer"' not in music_html
+
+        m_header_end = music_html.index("</header>")
+        m_domain_nav = music_html.index('id="primaryDomainNav"')
+        m_music_sec = music_html.index('id="musicChartSection"')
+        assert m_header_end < m_domain_nav < m_music_sec
 
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(base_dir, "docs", "styles.css"), encoding="utf-8") as f:
         css = f.read()
     with open(os.path.join(base_dir, "docs", "app.js"), encoding="utf-8") as f:
         js = f.read()
+
+    assert ".domain-tab-nav {" in css
+    assert ".domain-tab-link.active {" in css
+    assert "syncDomainNavLinks" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

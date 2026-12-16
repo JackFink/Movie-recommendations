@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>삼촌이 추천해 줄게-</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css?v=22">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="./app.js?v=22" defer></script>
+</head>
+
+<body>
+    <!-- 우측 상단 고정(fixed) 원형 계정 아이콘 및 클릭 시 열리는 흰색 요약 팝업 -->
+    <div id="authActionArea" class="floating-account-corner" aria-label="계정 메뉴">
+        <div id="accountIconSlot">
+            <button type="button" id="accountSummaryToggleBtn" class="account-icon-btn guest"
+                aria-label="계정 요약 메뉴 열기" aria-expanded="false" aria-controls="accountSummaryPopover"
+                title="계정 및 내 영화 요약 보기">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+            </button>
+        </div>
+        <div id="accountSummaryPopover" class="account-summary-popover" role="region" aria-label="내 계정 및 영화 요약 목록"></div>
+    </div>
+
+    <div class="page-shell">
+        <header class="top-header">
+            <div class="brand-group">
+                <h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>
+                <p>차라리 안본걸 틀어놔야겠지?</p>
+            </div>
+        </header>
+
+        <!-- 최상단 헤더 바로 아래(위치 1): 영화 · 음악 별도 페이지 이동 탭 바 -->
+        <nav id="primaryDomainNav" class="domain-tab-nav" aria-label="영화 및 음악 페이지 이동">
+            <a id="navTabMovieLink" href="./index.html" class="domain-tab-link">영화</a>
+            <a id="navTabMusicLink" href="./music.html" class="domain-tab-link active" aria-current="page">음악</a>
+        </nav>
+
+        <!-- Docker 백엔드 서버 및 API 캐시 절감률 현황 패널 -->
+        <section id="serverPanel" class="server-panel" aria-label="Docker 서버 및 API 캐시 현황">
+            <div class="server-panel-row">
+                <label for="apiBaseInput">Docker API 서버 주소</label>
+                <input type="url" id="apiBaseInput" class="server-input"
+                    placeholder="예: http://localhost:5000 또는 https://xxxx.trycloudflare.com">
+                <button type="button" id="saveApiBtn" class="btn btn-primary">연결 적용</button>
+                <button type="button" id="resetApiBtn" class="btn">기본값(로컬)</button>
+                <button type="button" id="copyShareUrlBtn" class="btn">공유 링크 복사</button>
+            </div>
+            <div id="cacheMetricsGrid" class="cache-metrics-grid"></div>
+        </section>
+
+        <!-- 국내 · 해외 실시간 공식 음악 순위 전용 페이지 섹션 (방식 A · 곡/앨범/가수/연도 DB 축적 · 8대 음원 플랫폼 아이콘 바로가기) -->
+        <main id="musicPageMain">
+            <section id="musicChartSection" class="music-chart-section music-standalone-section" aria-label="국내 및 해외 인기 음악 순위">
+                <div class="music-header-row">
+                    <div class="music-heading-group">
+                        <h2>국내 · 해외 인기 음악 순위</h2>
+                        <span id="musicCatalogStatsBadge" class="music-catalog-badge">누적 음원 데이터 집계 중...</span>
+                    </div>
+                    <div class="music-header-actions">
+                        <button type="button" id="openMusicCatalogBtn" class="btn-mini">누적 음원 데이터셋 보기</button>
+                    </div>
+                </div>
+
+                <div class="music-tabs-bar">
+                    <nav id="musicChartTabs" class="ott-mode-strip" role="tablist" aria-label="음악 순위 차트 선택"></nav>
+                </div>
+
+                <div class="slider-subbar">
+                    <span id="musicChartSummaryText" class="slider-summary-text">공식 음악 순위를 불러오는 중입니다...</span>
+                </div>
+
+                <div id="musicChartGrid" class="music-chart-grid">
+                    <div class="slider-empty-state">음악 순위 데이터를 불러오는 중입니다...</div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- 1. 시청 완료 목록 & 영화 검색·선택 추가 모달 -->
+    <div id="watchedModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="watchedModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="watchedModalTitle">시청 완료 영화 관리 · 선택 추가</h2>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" id="clearAllWatchedBtn" class="btn">목록 전체 비우기</button>
+                    <button type="button" id="closeWatchedModalBtn" class="btn">닫기</button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div class="modal-tabs" role="tablist">
+                    <button type="button" id="watchedTabSearchBtn" class="modal-tab active" role="tab"
+                        aria-selected="true">영화 검색해서 선택 추가</button>
+                    <button type="button" id="watchedTabListBtn" class="modal-tab" role="tab" aria-selected="false">내 시청
+                        완료 목록</button>
+                </div>
+
+                <div id="watchedSearchPane">
+                    <form id="watchedSearchForm" class="search-bar-row">
+                        <input type="text" id="watchedSearchInput" class="field-control"
+                            placeholder="이미 본 영화 제목을 검색하세요 (예: 인터스텔라, 기생충, 어벤져스)">
+                        <button type="submit" class="btn btn-primary" style="flex-shrink:0;">검색</button>
+                    </form>
+                    <div id="watchedBatchBar" class="batch-bar" style="display:none;">
+                        <span id="watchedSelectedCountText">0편 선택됨</span>
+                        <button type="button" id="watchedBatchAddBtn" class="btn btn-primary">선택한 영화 시청 완료로 추가</button>
+                    </div>
+                    <div id="watchedSearchResults" class="movie-list-rows">
+                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">영화 제목을 검색한 뒤 체크박스로 여러
+                            편을 선택해 시청 완료 목록에 추가할 수 있습니다.</p>
+                    </div>
+                </div>
+
+                <div id="watchedListPane" style="display:none;">
+                    <div id="watchedModalBody" class="movie-list-rows"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. 보고 싶은 영화 목록 모달 -->
+    <div id="wishlistModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wishlistModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="wishlistModalTitle">보고 싶은 영화 목록</h2>
+                <div style="display:flex; gap:8px;">
+                    <button type="button" id="clearAllWishlistBtn" class="btn">전체 비우기</button>
+                    <button type="button" id="closeWishlistModalBtn" class="btn">닫기</button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <div class="modal-tabs" role="tablist">
+                    <button type="button" id="wishTabListBtn" class="modal-tab active" role="tab"
+                        aria-selected="true">담아둔 보고 싶은 영화</button>
+                    <button type="button" id="wishTabSearchBtn" class="modal-tab" role="tab" aria-selected="false">영화
+                        검색해서 담기</button>
+                </div>
+
+                <div id="wishListPane">
+                    <div id="wishlistModalBody" class="movie-list-rows"></div>
+                </div>
+
+                <div id="wishSearchPane" style="display:none;">
+                    <form id="wishSearchForm" class="search-bar-row">
+                        <input type="text" id="wishSearchInput" class="field-control" placeholder="보고 싶은 영화 제목을 검색하세요">
+                        <button type="submit" class="btn btn-primary" style="flex-shrink:0;">검색</button>
+                    </form>
+                    <div id="wishBatchBar" class="batch-bar" style="display:none;">
+                        <span id="wishSelectedCountText">0편 선택됨</span>
+                        <button type="button" id="wishBatchAddBtn" class="btn btn-primary">선택한 영화 목록에 담기</button>
+                    </div>
+                    <div id="wishSearchResults" class="movie-list-rows">
+                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화를 검색해 여러 편을 한
+                            번에 담아둘 수 있습니다.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. 로그인 / 회원가입 모달 -->
+    <div id="authModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="modal-card auth-card">
+            <div class="modal-header">
+                <h2 id="authModalTitle">로그인 · 계정 동기화</h2>
+                <button type="button" id="closeAuthModalBtn" class="btn">닫기</button>
+            </div>
+            <div class="modal-body">
+                <div class="google-signin-section">
+                    <div id="googleBtnContainer"></div>
+                    <p id="googleStatusHint" class="google-hint"></p>
+                </div>
+
+                <div class="auth-divider">또는 이메일 계정 사용</div>
+
+                <div class="modal-tabs" role="tablist" aria-label="이메일 인증 방식 선택">
+                    <button type="button" id="tabLoginBtn" class="modal-tab active" role="tab" aria-selected="true">이메일
+                        로그인</button>
+                    <button type="button" id="tabRegisterBtn" class="modal-tab" role="tab" aria-selected="false">이메일
+                        회원가입</button>
+                </div>
+
+                <form id="emailAuthForm" class="auth-form" novalidate>
+                    <div id="nicknameFieldWrap" class="field-group" style="display:none;">
+                        <label for="authNicknameInput">닉네임 (선택)</label>
+                        <input type="text" id="authNicknameInput" class="field-control" maxlength="32"
+                            placeholder="미입력 시 이메일 아이디 사용">
+                    </div>
+
+                    <div class="field-group">
+                        <label for="authEmailInput">이메일 주소</label>
+                        <input type="email" id="authEmailInput" class="field-control" autocomplete="email"
+                            placeholder="example@email.com" required>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="authPasswordInput">비밀번호</label>
+                        <input type="password" id="authPasswordInput" class="field-control"
+                            autocomplete="current-password" minlength="8" placeholder="비밀번호 8자 이상 입력" required>
+                        <span class="auth-helper">로그인 시 취향 설정, 보고 싶은 영화, 시청 완료 목록이 내 계정으로 자동 동기화됩니다.</span>
+                    </div>
+
+                    <div id="authAlertBox" class="auth-alert" role="alert"></div>
+
+                    <button type="submit" id="authSubmitBtn" class="btn btn-primary" style="width:100%;">이메일로
+                        로그인</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. 내 계정 · 추천 취향 통합 관리 모달 -->
+    <div id="accountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+        <div class="modal-card account-card">
+            <div class="modal-header">
+                <h2 id="accountModalTitle">내 계정 · 추천 취향 설정</h2>
+                <button type="button" id="closeAccountModalBtn" class="btn">닫기</button>
+            </div>
+            <div class="modal-body account-modal-body">
+                <div class="account-summary-box">
+                    <div class="account-summary-top">
+                        <div class="account-email" id="accountEmailText"></div>
+                        <button type="button" id="accountLogoutBtn" class="btn btn-logout-inline">로그아웃</button>
+                    </div>
+                    <div class="account-badges" id="accountBadgesRow"></div>
+                </div>
+
+                <div id="accountAlertBox" class="auth-alert" role="alert"></div>
+
+                <section class="account-section" aria-labelledby="accountProfileHeading">
+                    <h3 id="accountProfileHeading">닉네임 변경</h3>
+                    <form id="accountProfileForm" class="account-inline-form">
+                        <input type="text" id="accountNicknameInput" class="field-control" maxlength="32"
+                            placeholder="표시할 닉네임 (1~32자)" aria-label="새 닉네임" required>
+                        <button type="submit" id="saveProfileBtn" class="btn btn-primary">닉네임 저장</button>
+                    </form>
+                </section>
+
+                <section class="account-section" aria-labelledby="accountVisHeading">
+                    <h3 id="accountVisHeading">별점 · 한줄평 공개 범위 설정</h3>
+                    <div id="accountVisibilityChips" class="chip-grid" role="radiogroup" aria-label="별점 및 한줄평 공개 방식">
+                        <button type="button" class="chip" data-vis="public_all">일괄 공개</button>
+                        <button type="button" class="chip active" data-vis="per_review">개별 선택</button>
+                        <button type="button" class="chip" data-vis="private_all">일괄 비공개</button>
+                    </div>
+                    <p id="accountVisibilityDesc" class="auth-helper">
+                        영화마다 '이 리뷰 공개하기' 체크 여부에 따라 공개/비공개를 개별 적용합니다.
+                    </p>
+                </section>
+
+                <section id="accountPrefSection" class="account-section" aria-labelledby="accountPrefHeading">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                        <h3 id="accountPrefHeading">추천 취향 · 선호 장르 · 구독 OTT 설정</h3>
+                        <span id="prefCountBadge" class="account-badge ok">기본</span>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">1. 내가 구독 중인 OTT (다중 선택, 미선택 시 전체 영화 추천)</div>
+                        <div class="pref-desc">선택한 OTT에서 현재 한국 기준 스트리밍 중인 작품만 골라 맞춤 추천합니다.</div>
+                        <div id="prefOttChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">2. 선호 장르 선택 (다중 선택 가능)</div>
+                        <div class="pref-desc">선택한 장르가 포함된 영화에 높은 추천 가중치가 부여됩니다.</div>
+                        <div id="prefGenreChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">3. 추천에서 제외할 비선호 장르</div>
+                        <div class="pref-desc">선택한 장르가 포함된 영화는 추천 결과에서 완전히 제외됩니다.</div>
+                        <div id="exclGenreChips" class="chip-group"></div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">4. 추천 성향 (취향 스타일)</div>
+                        <div id="tasteModeChips" class="chip-group">
+                            <button type="button" class="chip active" data-mode="balanced">취향 · 인기 균형</button>
+                            <button type="button" class="chip" data-mode="acclaimed">고평점 · 작품성 명작</button>
+                            <button type="button" class="chip" data-mode="popular">대중 인기 트렌드</button>
+                            <button type="button" class="chip" data-mode="hidden_gem">숨은 명작 발굴</button>
+                            <button type="button" class="chip" data-mode="latest">최신 개봉작 중심</button>
+                        </div>
+                    </div>
+
+                    <div class="pref-section">
+                        <div class="pref-title">5. 선호 제작 국가 · 언어권 (다중 선택, 미선택 시 전체)</div>
+                        <div id="prefLangChips" class="chip-group">
+                            <button type="button" class="chip" data-lang="ko">한국 영화</button>
+                            <button type="button" class="chip" data-lang="en">할리우드 · 영미권</button>
+                            <button type="button" class="chip" data-lang="ja">일본 영화 · 애니</button>
+                            <button type="button" class="chip" data-lang="fr">프랑스</button>
+                            <button type="button" class="chip" data-lang="es">스페인어권</button>
+                            <button type="button" class="chip" data-lang="zh">중화권</button>
+                        </div>
+                    </div>
+
+                    <div class="pref-section" style="margin-bottom:0;border-bottom:0;padding-bottom:4px;">
+                        <div class="pref-title">6. 최소 평점 기준 및 목록 노출 설정</div>
+                        <div
+                            style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:8px;">
+                            <div class="field-group">
+                                <label for="prefMinRatingSelect">최소 TMDB 평점</label>
+                                <select id="prefMinRatingSelect" class="field-control">
+                                    <option value="0">제한 없음 (전체)</option>
+                                    <option value="6.0">★ 6.0 이상</option>
+                                    <option value="7.0">★ 7.0 이상</option>
+                                    <option value="7.5">★ 7.5 이상</option>
+                                    <option value="8.0">★ 8.0 이상</option>
+                                </select>
+                            </div>
+                            <div class="field-group">
+                                <label for="prefYearFromInput">선호 시작 연도</label>
+                                <input type="number" id="prefYearFromInput" class="field-control" min="1950" max="2030"
+                                    placeholder="전체">
+                            </div>
+                            <div class="field-group">
+                                <label for="prefYearToInput">선호 종료 연도</label>
+                                <input type="number" id="prefYearToInput" class="field-control" min="1950" max="2030"
+                                    placeholder="전체">
+                            </div>
+                        </div>
+
+                        <label class="ost-toggle" style="margin-top:12px;">
+                            <input type="checkbox" id="prefExcludeWishlistCheck" checked>
+                            <span>'보고 싶은 영화'에 이미 담아둔 작품은 추천 10선에서 빼고 새로운 영화 추천받기</span>
+                        </label>
+                        <p id="learnedGenresNote"
+                            style="margin-top:8px; font-size:0.8rem; color:#4338ca; font-weight:600;"></p>
+                    </div>
+
+                    <div id="accountPrefAlert" class="auth-alert" role="alert"></div>
+
+                    <div class="account-pref-actions">
+                        <button type="button" id="resetPrefBtn" class="btn">취향 초기화</button>
+                        <button type="button" id="savePrefBtn" class="btn btn-primary">취향 설정 저장</button>
+                    </div>
+                </section>
+
+                <section class="account-section" aria-labelledby="accountPwHeading">
+                    <h3 id="accountPwHeading">비밀번호 변경</h3>
+                    <p id="accountPwHint" class="auth-helper"></p>
+                    <form id="accountPasswordForm" class="auth-form" novalidate>
+                        <div id="currentPwWrap" class="field-group">
+                            <label for="currentPasswordInput">현재 비밀번호</label>
+                            <input type="password" id="currentPasswordInput" class="field-control"
+                                autocomplete="current-password" placeholder="현재 비밀번호 입력">
+                        </div>
+                        <div class="field-group">
+                            <label for="newPasswordInput">새 비밀번호</label>
+                            <input type="password" id="newPasswordInput" class="field-control"
+                                autocomplete="new-password" minlength="8" placeholder="새 비밀번호 8자 이상 입력" required>
+                        </div>
+                        <div class="field-group">
+                            <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
+                            <input type="password" id="confirmNewPasswordInput" class="field-control"
+                                autocomplete="new-password" minlength="8" placeholder="새 비밀번호 다시 입력" required>
+                        </div>
+                        <button type="submit" id="savePasswordBtn" class="btn">비밀번호 저장</button>
+                    </form>
+                </section>
+
+                <section class="account-section danger-zone" aria-labelledby="accountDeleteHeading">
+                    <h3 id="accountDeleteHeading">회원 탈퇴 (영구 삭제)</h3>
+                    <p class="auth-helper">
+                        탈퇴 시 <code>auth_schema</code>에 저장된 계정 정보, 취향·구독 OTT 설정, 시청 완료 목록, 보고 싶은 영화 목록이 즉시 영구 삭제되며 복구할 수
+                        없습니다.
+                    </p>
+                    <form id="accountDeleteForm" class="auth-form" novalidate>
+                        <div class="field-group">
+                            <label id="deleteConfirmLabel" for="deleteConfirmInput">본인 확인을 위해 현재 비밀번호를 입력해 주세요</label>
+                            <input type="password" id="deleteConfirmInput" class="field-control"
+                                placeholder="현재 비밀번호 입력" required>
+                        </div>
+                        <button type="submit" id="deleteAccountBtn" class="btn btn-danger">회원 탈퇴 및 모든 개인 기록 삭제</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. 영화 상세 정보 모달 (인기 영화 OST에서 영화 상세 클릭 시 연동) -->
+    <div id="movieDetailModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="detailModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    <button type="button" id="backToPersonBtn" class="btn-mini" style="display:none;flex-shrink:0;">←
+                        필모그래피로</button>
+                    <h2 id="detailModalTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">영화 상세
+                        정보</h2>
+                </div>
+                <button type="button" id="closeDetailModalBtn" class="btn">닫기</button>
+            </div>
+            <div id="detailModalBody" class="modal-body detail-modal-body">
+                <p style="color:var(--text-secondary);">상세 정보를 불러오는 중...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 7. 감독 · 출연 배우 필모그래피 조회 모달 -->
+    <div id="personFilmographyModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="personModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <h2 id="personModalTitle">감독 · 배우 필모그래피</h2>
+                <button type="button" id="closePersonModalBtn" class="btn">닫기</button>
+            </div>
+            <div id="personModalBody" class="modal-body detail-modal-body">
+                <p style="color:var(--text-secondary);">필모그래피를 불러오는 중...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 8. YouTube 인앱 재생 모달 -->
+    <div id="videoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="videoModalTitle">영상 재생</h2>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <a id="videoExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn">YouTube에서
+                        열기</a>
+                    <button type="button" id="closeVideoModalBtn" class="btn">닫기</button>
+                </div>
+            </div>
+            <div class="video-frame-wrap">
+                <iframe id="videoIframe" src="" title="YouTube 영상 플레이어"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowfullscreen></iframe>
+            </div>
+        </div>
+    </div>
+
+    <!-- 9. 누적 음원 메타데이터(곡 · 앨범 · 가수 · 연도) 데이터셋 모달 -->
+    <div id="musicCatalogModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="musicCatalogModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <h2 id="musicCatalogModalTitle">누적 음원 데이터셋 (곡 · 앨범 · 가수 · 연도)</h2>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="exportMusicCsvBtn" class="btn-mini">CSV 저장</button>
+                    <button type="button" id="exportMusicJsonBtn" class="btn-mini">JSON 저장</button>
+                    <button type="button" id="closeMusicCatalogModalBtn" class="btn">닫기</button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <form id="musicCatalogFilterForm" class="music-catalog-filter-row">
+                    <input type="text" id="musicCatalogSearchInput" class="field-control"
+                        placeholder="곡명, 앨범명, 가수명으로 검색">
+                    <select id="musicCatalogYearSelect" class="field-control" aria-label="발매 연도 필터">
+                        <option value="">전체 발매 연도</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary" style="flex-shrink:0;">조회</button>
+                </form>
+                <div id="musicCatalogSummaryBar" class="music-catalog-summary-bar"></div>
+                <div id="musicCatalogListBody" class="music-catalog-list"></div>
+            </div>
+        </div>
+    </div>
+</body>
+
+</html>
