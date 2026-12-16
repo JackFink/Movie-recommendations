@@ -2663,6 +2663,328 @@ select.field-control option {
     gap: 9px;
 }
 
+/* -------------------------
+   국내 · 해외 인기 음악 순위 및 8대 음원 플랫폼 아이콘 전용 바로가기
+   ------------------------- */
+.music-chart-section {
+    margin: 28px 0 32px;
+    padding: 4px 0 8px;
+    background: transparent;
+    border: 0;
+}
+
+.music-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.music-heading-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.music-heading-group h2 {
+    font-size: 1.28rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: -0.02em;
+}
+
+.music-catalog-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+}
+
+.music-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.music-tabs-bar {
+    margin-bottom: 8px;
+}
+
+.music-chart-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 22px;
+    margin-top: 10px;
+}
+
+.music-chart-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.music-track-row {
+    display: grid;
+    grid-template-columns: 30px 54px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    transition: border-color 220ms ease, transform 260ms var(--ease-smooth-zoom);
+}
+
+.music-track-row:hover {
+    border-color: var(--border-strong);
+}
+
+.music-rank-num {
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.music-rank-num.top-rank {
+    color: var(--accent-crimson);
+}
+
+.music-artwork-btn {
+    position: relative;
+    width: 54px;
+    height: 54px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    padding: 0;
+    cursor: pointer;
+    display: block;
+    flex-shrink: 0;
+}
+
+.music-artwork-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 320ms var(--ease-smooth-zoom);
+}
+
+.music-artwork-btn:hover .music-artwork-img {
+    transform: scale(1.08);
+}
+
+.music-play-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.36);
+    color: #ffffff;
+    opacity: 0;
+    transition: opacity 180ms ease;
+}
+
+.music-artwork-btn:hover .music-play-overlay,
+.music-artwork-btn:focus-visible .music-play-overlay {
+    opacity: 1;
+}
+
+.music-track-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.music-track-title-btn {
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    line-height: 1.32;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+}
+
+.music-track-title-btn:hover {
+    color: var(--accent-crimson);
+}
+
+.music-track-subline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 7px;
+    font-size: 0.79rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+}
+
+.music-meta-artist {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.music-meta-sep {
+    color: var(--text-muted);
+}
+
+.music-meta-album {
+    color: var(--text-secondary);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+}
+
+.music-meta-year {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    font-variant-numeric: tabular-nums;
+}
+
+.music-meta-genre {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.music-meta-movie-btn {
+    background: none;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--accent-indigo);
+    cursor: pointer;
+}
+
+.music-meta-movie-btn:hover {
+    border-color: var(--accent-indigo);
+}
+
+.music-platform-icons {
+    display: grid;
+    grid-template-columns: repeat(4, 28px);
+    gap: 5px;
+    align-items: center;
+    justify-content: end;
+    flex-shrink: 0;
+}
+
+.music-platform-icon-link {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    transition: transform 220ms var(--ease-smooth-zoom), border-color 180ms ease;
+}
+
+.music-platform-icon-link:hover {
+    transform: scale(1.12);
+    border-color: var(--border-strong);
+}
+
+.music-platform-icon-link svg {
+    width: 16px;
+    height: 16px;
+    display: block;
+}
+
+.music-platform-icon-link.pf-melon {
+    background: #00cd3c;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-genie {
+    background: #0096ff;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-flo {
+    background: #3f3fff;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-bugs {
+    background: #ff3b2f;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-vibe {
+    background: #111827;
+    color: #00e676;
+}
+
+.music-platform-icon-link.pf-youtube_music {
+    background: #ff0033;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-spotify {
+    background: #1db954;
+    color: #ffffff;
+}
+
+.music-platform-icon-link.pf-apple_music {
+    background: #fa243c;
+    color: #ffffff;
+}
+
+.music-catalog-filter-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px auto;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.music-catalog-summary-bar {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    margin-bottom: 10px;
+}
+
+.music-catalog-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 62vh;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+@media (max-width: 980px) {
+    .music-chart-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
 
     *:not(.single-slider-track),
@@ -2751,5 +3073,20 @@ select.field-control option {
         right: 50px;
         bottom: 20px;
         font-size: 0.88rem;
+    }
+
+    .music-track-row {
+        grid-template-columns: 26px 48px minmax(0, 1fr);
+    }
+
+    .music-platform-icons {
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(8, 28px);
+        justify-content: start;
+        padding-top: 4px;
+    }
+
+    .music-catalog-filter-row {
+        grid-template-columns: 1fr;
     }
 }

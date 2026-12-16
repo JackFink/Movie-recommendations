@@ -105,6 +105,19 @@
         summaryLoading: false,
         watchedCount: 0,
         wishlistCount: 0,
+        // 국내 · 해외 공식 음악 순위 및 누적 음원 카탈로그 상태
+        activeMusicChart: 'kr_popular',
+        musicChartsMeta: [
+            { code: 'kr_popular', label: '한국 인기 TOP 20' },
+            { code: 'us_top_songs', label: '미국 Top Songs' },
+            { code: 'us_popular_mv', label: '미국 인기 MV·음원' },
+            { code: 'gb_top_songs', label: '영국 Top Songs' },
+            { code: 'jp_top_songs', label: '일본 Top Songs' },
+            { code: 'movie_ost', label: '인기 영화 공식 OST' },
+        ],
+        musicChartItems: [],
+        musicCatalogStats: { total_tracks: 0, total_artists: 0, total_albums: 0, years: [] },
+        musicCatalogItems: [],
     };
 
     const els = {
@@ -275,6 +288,23 @@
         personModalTitle: document.getElementById('personModalTitle'),
         personModalBody: document.getElementById('personModalBody'),
         closePersonModalBtn: document.getElementById('closePersonModalBtn'),
+
+        // 국내 · 해외 음악 순위 섹션 및 누적 음원 데이터셋 모달
+        musicChartSection: document.getElementById('musicChartSection'),
+        musicCatalogStatsBadge: document.getElementById('musicCatalogStatsBadge'),
+        openMusicCatalogBtn: document.getElementById('openMusicCatalogBtn'),
+        musicChartTabs: document.getElementById('musicChartTabs'),
+        musicChartSummaryText: document.getElementById('musicChartSummaryText'),
+        musicChartGrid: document.getElementById('musicChartGrid'),
+        musicCatalogModal: document.getElementById('musicCatalogModal'),
+        closeMusicCatalogModalBtn: document.getElementById('closeMusicCatalogModalBtn'),
+        exportMusicCsvBtn: document.getElementById('exportMusicCsvBtn'),
+        exportMusicJsonBtn: document.getElementById('exportMusicJsonBtn'),
+        musicCatalogFilterForm: document.getElementById('musicCatalogFilterForm'),
+        musicCatalogSearchInput: document.getElementById('musicCatalogSearchInput'),
+        musicCatalogYearSelect: document.getElementById('musicCatalogYearSelect'),
+        musicCatalogSummaryBar: document.getElementById('musicCatalogSummaryBar'),
+        musicCatalogListBody: document.getElementById('musicCatalogListBody'),
     };
 
     els.apiBaseInput.value = state.apiBase;
@@ -2626,6 +2656,275 @@
     }
 
     // -------------------------
+    // 국내 · 해외 공식 음악 순위 및 8대 음원 플랫폼 아이콘 전용 바로가기
+    // -------------------------
+
+    const MUSIC_PLATFORM_SVGS = {
+        melon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="13" r="6.3" stroke="currentColor" stroke-width="2.5" fill="none"/><circle cx="17.8" cy="6.2" r="2.3" fill="currentColor"/></svg>',
+        genie: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 17.6a2.6 2.6 0 1 1-2.6-2.6c.88 0 1.65.44 2.12 1.1V6.6L16.8 4.5v9.1a2.6 2.6 0 1 1-2-2.52V7.2l-3.8.98v9.42z" fill="currentColor"/></svg>',
+        flo: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="2.6" height="7" rx="1.3" fill="currentColor"/><rect x="8.5" y="5" width="2.6" height="14" rx="1.3" fill="currentColor"/><rect x="13" y="8" width="2.6" height="10" rx="1.3" fill="currentColor"/><rect x="17.5" y="11" width="2.5" height="5" rx="1.25" fill="currentColor"/></svg>',
+        bugs: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14.2" r="5" fill="currentColor"/><path d="M9.5 9.4L6.8 5.4M14.5 9.4L17.2 5.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+        vibe: '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 12 6.8 12 9.4 6.2 13.4 17.8 16.4 10 18.4 12 21 12" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        youtube_music: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="2"/><polygon points="10 8.5 16.2 12 10 15.5" fill="currentColor"/></svg>',
+        spotify: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.4c3.8-1.2 8.2-1 12 .7M7 13c3.1-.9 6.6-.7 9.8.6M8.2 16.3c2.3-.6 5-.5 7.3.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+        apple_music: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18a2.4 2.4 0 1 1-2.4-2.4c.6 0 1.15.22 1.57.58V7.2l9.83-2.1v10.5a2.4 2.4 0 1 1-1.6-2.26V7.7L9.8 9.1V18z" fill="currentColor"/></svg>',
+    };
+
+    function buildMusicPlatformIconsHtml(platformLinks) {
+        const links = Array.isArray(platformLinks) ? platformLinks : [];
+        return links.map((pf) => {
+            const svg = MUSIC_PLATFORM_SVGS[pf.id] || MUSIC_PLATFORM_SVGS.youtube_music;
+            const tooltip = pf.note ? `${pf.name}에서 검색 (${pf.note})` : `${pf.name}에서 검색`;
+            return `<a class="music-platform-icon-link pf-${escapeHtml(pf.id)}" href="${escapeHtml(pf.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">${svg}</a>`;
+        }).join('');
+    }
+
+    function buildMusicTrackRowHtml(item, showRank = true) {
+        const rankNum = Number(item.rank || 0);
+        const rankClass = rankNum > 0 && rankNum <= 3 ? 'music-rank-num top-rank' : 'music-rank-num';
+        const rankHtml = showRank
+            ? `<span class="${rankClass}">${rankNum || '-'}</span>`
+            : `<span class="music-rank-num">♪</span>`;
+
+        const hasImg = Boolean(item.artwork_cache_url || item.artwork_remote_url);
+        const artworkInner = hasImg
+            ? `<img class="music-artwork-img" ${mediaImgAttrs(item.artwork_cache_url, item.artwork_remote_url)} alt="${escapeHtml(item.title)} 앨범 커버" loading="lazy">`
+            : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:1.1rem;color:var(--text-muted);" aria-hidden="true">♪</span>`;
+
+        const ytAttr = escapeHtml(item.youtube_video_id || '');
+        const previewAttr = escapeHtml(item.preview_url || '');
+        const tkeyAttr = escapeHtml(item.track_key || '');
+        const playLabel = `${item.artist_name} - ${item.title}`;
+
+        const yearHtml = item.release_year
+            ? `<span class="music-meta-year">${escapeHtml(String(item.release_year))}</span>`
+            : '';
+        const albumText = item.album_name ? escapeHtml(item.album_name) : '';
+        const genreHtml = item.genre && item.genre !== 'Music'
+            ? `<span class="music-meta-genre">${escapeHtml(item.genre)}</span>`
+            : '';
+        const movieBtnHtml = item.movie_id
+            ? `<button type="button" class="music-meta-movie-btn js-music-open-movie" data-movie-id="${item.movie_id}" title="영화 상세 정보 보기">영화: ${escapeHtml(item.movie_title || '상세')}</button>`
+            : '';
+
+        return `
+            <article class="music-track-row" data-track-key="${tkeyAttr}">
+                ${rankHtml}
+                <button type="button" class="music-artwork-btn js-play-music-track"
+                    data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}"
+                    data-label="${escapeHtml(playLabel)}" aria-label="${escapeHtml(playLabel)} 재생">
+                    ${artworkInner}
+                    <span class="music-play-overlay" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19"/></svg>
+                    </span>
+                </button>
+                <div class="music-track-meta">
+                    <button type="button" class="music-track-title-btn js-play-music-track"
+                        data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}"
+                        data-label="${escapeHtml(playLabel)}">${escapeHtml(item.title)}</button>
+                    <div class="music-track-subline">
+                        <span class="music-meta-artist">${escapeHtml(item.artist_name)}</span>
+                        ${albumText ? `<span class="music-meta-sep" aria-hidden="true">·</span><span class="music-meta-album">${albumText}</span>` : ''}
+                        ${yearHtml}
+                        ${genreHtml}
+                        ${movieBtnHtml}
+                    </div>
+                </div>
+                <div class="music-platform-icons" role="group" aria-label="음원 스트리밍 서비스 바로가기">
+                    ${buildMusicPlatformIconsHtml(item.platform_links)}
+                </div>
+            </article>
+        `;
+    }
+
+    function renderMusicChartTabs() {
+        if (!els.musicChartTabs) return;
+        els.musicChartTabs.innerHTML = state.musicChartsMeta.map((ch) => {
+            const isActive = ch.code === state.activeMusicChart;
+            return `<button type="button" class="ott-pill ${isActive ? 'active' : ''}" role="tab" aria-selected="${isActive ? 'true' : 'false'}" data-music-chart="${escapeHtml(ch.code)}">${escapeHtml(ch.label)}</button>`;
+        }).join('');
+    }
+
+    function updateMusicCatalogStatsUI(stats) {
+        if (!stats) return;
+        state.musicCatalogStats = stats;
+        if (els.musicCatalogStatsBadge) {
+            els.musicCatalogStatsBadge.textContent = `누적 음원 ${stats.total_tracks || 0}곡 · 가수 ${stats.total_artists || 0}팀 · 앨범 ${stats.total_albums || 0}장`;
+        }
+        if (els.musicCatalogYearSelect && Array.isArray(stats.years)) {
+            const prevVal = els.musicCatalogYearSelect.value;
+            const opts = ['<option value="">전체 발매 연도</option>'].concat(
+                stats.years.map((yr) => `<option value="${yr}">${yr}년</option>`)
+            );
+            els.musicCatalogYearSelect.innerHTML = opts.join('');
+            if (prevVal) els.musicCatalogYearSelect.value = prevVal;
+        }
+    }
+
+    function renderMusicChartGrid(items) {
+        if (!els.musicChartGrid) return;
+        if (!items || items.length === 0) {
+            els.musicChartGrid.innerHTML = '<div class="slider-empty-state">표시할 음악 순위 데이터가 없습니다.</div>';
+            return;
+        }
+        const half = Math.ceil(items.length / 2);
+        const leftCol = items.slice(0, half);
+        const rightCol = items.slice(half);
+        els.musicChartGrid.innerHTML = `
+            <div class="music-chart-col">
+                ${leftCol.map((it) => buildMusicTrackRowHtml(it, true)).join('')}
+            </div>
+            <div class="music-chart-col">
+                ${rightCol.map((it) => buildMusicTrackRowHtml(it, true)).join('')}
+            </div>
+        `;
+    }
+
+    async function loadMusicChart(chartCode = null) {
+        if (!els.musicChartGrid) return;
+        if (chartCode) state.activeMusicChart = chartCode;
+        renderMusicChartTabs();
+        if (els.musicChartSummaryText) {
+            els.musicChartSummaryText.textContent = '공식 음악 순위 및 곡·앨범·가수·연도 정보를 불러오는 중...';
+        }
+
+        try {
+            const data = await apiFetch(`/api/music/charts?chart=${encodeURIComponent(state.activeMusicChart)}&limit=20`);
+            if (Array.isArray(data.available_charts) && data.available_charts.length > 0) {
+                state.musicChartsMeta = data.available_charts;
+                renderMusicChartTabs();
+            }
+            state.musicChartItems = data.items || [];
+            updateMusicCatalogStatsUI(data.catalog_stats);
+            renderMusicChartGrid(state.musicChartItems);
+
+            if (els.musicChartSummaryText) {
+                const desc = (data.chart && data.chart.description) || '공식 음악 순위';
+                const cacheTag = data.cached ? 'DB 캐시 응답' : '실시간 갱신 · DB 저장 완료';
+                els.musicChartSummaryText.textContent = `${desc} (${state.musicChartItems.length}곡 · ${cacheTag})`;
+            }
+        } catch (err) {
+            els.musicChartGrid.innerHTML = `<div class="slider-empty-state">${escapeHtml(err.message || '음악 순위를 불러오지 못했습니다.')}</div>`;
+        }
+    }
+
+    async function handleMusicTrackAction(e) {
+        const movieBtn = e.target.closest('.js-music-open-movie');
+        if (movieBtn) {
+            const mid = Number(movieBtn.dataset.movieId);
+            if (mid) {
+                if (els.musicCatalogModal) els.musicCatalogModal.classList.remove('open');
+                openMovieDetailModal(mid);
+            }
+            return;
+        }
+
+        const playBtn = e.target.closest('.js-play-music-track');
+        if (!playBtn) return;
+
+        const existingYtId = (playBtn.dataset.ytId || '').trim();
+        const label = playBtn.dataset.label || '음악 영상 재생';
+        const trackKey = (playBtn.dataset.trackKey || '').trim();
+
+        if (existingYtId) {
+            openVideoModal(existingYtId, label);
+            return;
+        }
+
+        if (trackKey) {
+            try {
+                const resolved = await apiFetch(`/api/music/tracks/${encodeURIComponent(trackKey)}/video`);
+                if (resolved && resolved.youtube_video_id) {
+                    document.querySelectorAll(`[data-track-key="${CSS.escape ? CSS.escape(trackKey) : trackKey}"] .js-play-music-track`).forEach((btn) => {
+                        btn.dataset.ytId = resolved.youtube_video_id;
+                    });
+                    openVideoModal(resolved.youtube_video_id, resolved.title || label);
+                    return;
+                }
+            } catch (err) {
+                // YouTube 할당량 유예 시 유튜브 뮤직 검색으로 폴백
+            }
+        }
+
+        const fallbackUrl = `https://music.youtube.com/search?q=${encodeURIComponent(label)}`;
+        window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    async function loadMusicCatalogModalList() {
+        if (!els.musicCatalogListBody) return;
+        const q = (els.musicCatalogSearchInput ? els.musicCatalogSearchInput.value : '').trim();
+        const yr = els.musicCatalogYearSelect ? els.musicCatalogYearSelect.value : '';
+        els.musicCatalogListBody.innerHTML = '<p style="color:var(--text-secondary);text-align:center;padding:20px 0;">누적 음원 데이터셋을 조회하는 중...</p>';
+
+        try {
+            const params = new URLSearchParams({ limit: '200' });
+            if (q) params.set('q', q);
+            if (yr) params.set('year', yr);
+            const data = await apiFetch(`/api/music/tracks?${params.toString()}`);
+            state.musicCatalogItems = data.items || [];
+            updateMusicCatalogStatsUI(data.stats);
+
+            if (els.musicCatalogSummaryBar) {
+                els.musicCatalogSummaryBar.textContent = `조회 결과 ${data.total || 0}곡 (표시 ${state.musicCatalogItems.length}곡 · 곡명 / 가수 / 수록 앨범 / 발매 연도 / 장르 정규화 저장)`;
+            }
+
+            if (state.musicCatalogItems.length === 0) {
+                els.musicCatalogListBody.innerHTML = '<p style="color:var(--text-muted);text-align:center;padding:24px 0;">조건에 일치하는 저장 음원이 없습니다.</p>';
+                return;
+            }
+            els.musicCatalogListBody.innerHTML = state.musicCatalogItems
+                .map((it) => buildMusicTrackRowHtml(it, true))
+                .join('');
+        } catch (err) {
+            els.musicCatalogListBody.innerHTML = `<p style="color:#be123c;text-align:center;padding:24px 0;">${escapeHtml(err.message || '음원 데이터셋 조회 실패')}</p>`;
+        }
+    }
+
+    function openMusicCatalogModal() {
+        if (!els.musicCatalogModal) return;
+        els.musicCatalogModal.classList.add('open');
+        loadMusicCatalogModalList();
+    }
+
+    function triggerDownloadBlob(filename, mimeType, content) {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportMusicCatalogCsv() {
+        const rows = state.musicCatalogItems || [];
+        const headers = ['title', 'artist_name', 'album_name', 'release_year', 'release_date', 'genre', 'source_provider', 'youtube_video_id', 'itunes_track_id'];
+        const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const lines = [headers.join(',')].concat(
+            rows.map((r) => headers.map((h) => escapeCsv(r[h])).join(','))
+        );
+        triggerDownloadBlob('music_tracks_dataset.csv', 'text/csv;charset=utf-8;', '\uFEFF' + lines.join('\r\n'));
+    }
+
+    function exportMusicCatalogJson() {
+        const rows = (state.musicCatalogItems || []).map((r) => ({
+            track_key: r.track_key,
+            title: r.title,
+            artist_name: r.artist_name,
+            album_name: r.album_name,
+            release_year: r.release_year,
+            release_date: r.release_date,
+            genre: r.genre,
+            source_provider: r.source_provider,
+            youtube_video_id: r.youtube_video_id,
+            itunes_track_id: r.itunes_track_id,
+        }));
+        triggerDownloadBlob('music_tracks_dataset.json', 'application/json;charset=utf-8;', JSON.stringify(rows, null, 2));
+    }
+
+    // -------------------------
     // 이벤트 바인딩
     // -------------------------
 
@@ -2646,6 +2945,7 @@
         await loadOttProviders();
         await loadPreferences();
         await refreshCurrentMainView();
+        await loadMusicChart();
     });
 
     els.resetApiBtn.addEventListener('click', async () => {
@@ -2660,6 +2960,7 @@
         await loadOttProviders();
         await loadPreferences();
         await refreshCurrentMainView();
+        await loadMusicChart();
     });
 
     els.copyShareUrlBtn.addEventListener('click', async () => {
@@ -3442,7 +3743,43 @@
     els.closePersonModalBtn.addEventListener('click', () => els.personFilmographyModal.classList.remove('open'));
     els.closeDetailModalBtn.addEventListener('click', () => els.movieDetailModal.classList.remove('open'));
     els.closeVideoModalBtn.addEventListener('click', closeVideoModal);
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => {
+    if (els.closeMusicCatalogModalBtn) {
+        els.closeMusicCatalogModalBtn.addEventListener('click', () => els.musicCatalogModal.classList.remove('open'));
+    }
+    if (els.openMusicCatalogBtn) {
+        els.openMusicCatalogBtn.addEventListener('click', openMusicCatalogModal);
+    }
+    if (els.musicChartTabs) {
+        els.musicChartTabs.addEventListener('click', (e) => {
+            const tab = e.target.closest('[data-music-chart]');
+            if (tab && tab.dataset.musicChart && tab.dataset.musicChart !== state.activeMusicChart) {
+                loadMusicChart(tab.dataset.musicChart);
+            }
+        });
+    }
+    if (els.musicChartGrid) {
+        els.musicChartGrid.addEventListener('click', handleMusicTrackAction);
+    }
+    if (els.musicCatalogListBody) {
+        els.musicCatalogListBody.addEventListener('click', handleMusicTrackAction);
+    }
+    if (els.musicCatalogFilterForm) {
+        els.musicCatalogFilterForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            loadMusicCatalogModalList();
+        });
+    }
+    if (els.musicCatalogYearSelect) {
+        els.musicCatalogYearSelect.addEventListener('change', () => loadMusicCatalogModalList());
+    }
+    if (els.exportMusicCsvBtn) {
+        els.exportMusicCsvBtn.addEventListener('click', exportMusicCatalogCsv);
+    }
+    if (els.exportMusicJsonBtn) {
+        els.exportMusicJsonBtn.addEventListener('click', exportMusicCatalogJson);
+    }
+
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal, els.musicCatalogModal].filter(Boolean).forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
@@ -3454,11 +3791,11 @@
         if (e.key === 'Escape') {
             closeAccountSummaryPopover();
             closeVideoModal();
-            [els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => m.classList.remove('open'));
+            [els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal, els.musicCatalogModal].filter(Boolean).forEach((m) => m.classList.remove('open'));
         }
     });
 
-    // 초기 실행: [슬라이드 1] 개봉예정작 1장 롤링 + [슬라이드 2] OTT 인기순위 + [하단] 맞춤 추천 동시 구동 및 2초 오토플레이 시작
+    // 초기 실행: [슬라이드 1] 개봉예정작 1장 롤링 + [슬라이드 2] OTT 인기순위 + [음악 순위] + [하단] 맞춤 추천 동시 구동 및 2초 오토플레이 시작
     (async function init() {
         await restoreSession();
         await checkHealth();
@@ -3468,6 +3805,7 @@
         await Promise.all([
             loadUpcomingMovies(),
             refreshMainSlider(),
+            loadMusicChart(),
             loadRecommendations(),
         ]);
         restartUpcomingAutoplayTimer();

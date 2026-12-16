@@ -865,3 +865,176 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert "renderSliderMovies" in js
     assert "stepMainSlider" in js
     assert "restartSliderAutoplayTimer" in js
+
+
+def test_music_tracks_db_catalog_and_platform_links(client):
+    import db
+    import music_client
+
+    artist_a, title_a = music_client.parse_video_music_title(
+        "[MV] IU(아이유) - Love wins all (Official Video)",
+        channel_title="이지금 [IU Official]",
+    )
+    assert "IU" in artist_a
+    assert title_a == "Love wins all"
+
+    links = music_client.build_platform_links("Love wins all", "아이유")
+    platform_ids = [p["id"] for p in links]
+    assert platform_ids == [
+        "melon",
+        "genie",
+        "flo",
+        "bugs",
+        "vibe",
+        "youtube_music",
+        "spotify",
+        "apple_music",
+    ]
+    url_by_id = {p["id"]: p["url"] for p in links}
+    assert url_by_id["melon"].startswith("https://www.melon.com/search/total/index.htm?q=")
+    assert url_by_id["genie"].startswith("https://www.genie.co.kr/search/searchMain?query=")
+    assert url_by_id["flo"].startswith("https://www.music-flo.com/search/all?keyword=")
+    assert url_by_id["bugs"].startswith("https://music.bugs.co.kr/search/integrated?q=")
+    assert url_by_id["vibe"].startswith("https://vibe.naver.com/search?query=")
+    assert url_by_id["youtube_music"].startswith("https://music.youtube.com/search?q=")
+    assert url_by_id["spotify"].startswith("https://open.spotify.com/search/")
+    assert url_by_id["apple_music"].startswith("https://music.apple.com/kr/search?term=")
+    vibe_entry = next(p for p in links if p["id"] == "vibe")
+    assert "2026-12-31" in (vibe_entry["note"] or "")
+
+    sample_tracks = [
+        {
+            "track_key": "itunes_1001",
+            "title": "Love wins all",
+            "artist_name": "아이유 (IU)",
+            "album_name": "The Winning",
+            "release_year": 2024,
+            "release_date": "2024-01-24",
+            "genre": "K-Pop",
+            "duration_ms": 271000,
+            "itunes_track_id": "1001",
+            "youtube_video_id": "JleoAppaxi0",
+            "artwork_remote_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/test/300x300bb.jpg",
+            "artwork_filename": "it_1001.jpg",
+            "source_provider": "youtube_kr",
+            "metadata_enriched": 1,
+        },
+        {
+            "track_key": "itunes_1002",
+            "title": "Love is Blind",
+            "artist_name": "CODE KUNST & Jung Kook",
+            "album_name": "Prankstar",
+            "release_year": 2026,
+            "release_date": "2026-12-01",
+            "genre": "Hip-Hop/Rap",
+            "duration_ms": 212000,
+            "itunes_track_id": "1002",
+            "youtube_video_id": "AbCdEf12345",
+            "artwork_remote_url": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/test2/300x300bb.jpg",
+            "artwork_filename": "it_1002.jpg",
+            "source_provider": "youtube_kr",
+            "metadata_enriched": 1,
+        },
+    ]
+    assert db.upsert_music_tracks(sample_tracks) == 2
+    assert db.replace_music_chart_entries("kr_popular", ["itunes_1002", "itunes_1001"]) == 2
+
+    res_chart = client.get("/api/music/charts?chart=kr_popular&limit=20")
+    assert res_chart.status_code == 200
+    cdata = res_chart.get_json()
+    assert cdata["cached"] is True
+    assert cdata["count"] == 2
+    assert cdata["items"][0]["rank"] == 1
+    assert cdata["items"][0]["title"] == "Love is Blind"
+    assert cdata["items"][0]["album_name"] == "Prankstar"
+    assert cdata["items"][0]["release_year"] == 2026
+    assert cdata["items"][0]["artwork_cache_url"] == "/api/media/music/it_1002.jpg"
+    assert len(cdata["items"][0]["platform_links"]) == 8
+    assert cdata["catalog_stats"]["total_tracks"] == 2
+    assert cdata["catalog_stats"]["total_albums"] == 2
+
+    res_cat = client.get("/api/music/tracks?q=아이유&year=2024")
+    assert res_cat.status_code == 200
+    kdata = res_cat.get_json()
+    assert kdata["total"] == 1
+    assert kdata["items"][0]["album_name"] == "The Winning"
+    assert kdata["items"][0]["release_year"] == 2024
+
+
+def test_music_track_on_demand_video_resolution(client, monkeypatch):
+    import db
+    import music_client
+
+    db.upsert_music_tracks(
+        [
+            {
+                "track_key": "itunes_999111",
+                "title": "Die With A Smile",
+                "artist_name": "Lady Gaga & Bruno Mars",
+                "album_name": "Die With A Smile - Single",
+                "release_year": 2024,
+                "release_date": "2024-08-16",
+                "genre": "Pop",
+                "itunes_track_id": "999111",
+                "youtube_video_id": None,
+                "source_provider": "itunes_us",
+                "metadata_enriched": 1,
+            }
+        ]
+    )
+
+    calls = {"n": 0}
+
+    def fake_search_yt(query, max_results=1, official_only=False):
+        calls["n"] += 1
+        return [{"id": "kPa7bsKwL-c", "title": "Lady Gaga, Bruno Mars - Die With A Smile"}]
+
+    monkeypatch.setattr(music_client, "search_youtube", fake_search_yt)
+
+    r1 = client.get("/api/music/tracks/itunes_999111/video")
+    assert r1.status_code == 200
+    d1 = r1.get_json()
+    assert d1["youtube_video_id"] == "kPa7bsKwL-c"
+    assert d1["cached"] is False
+    assert calls["n"] == 1
+
+    r2 = client.get("/api/music/tracks/itunes_999111/video")
+    assert r2.status_code == 200
+    d2 = r2.get_json()
+    assert d2["youtube_video_id"] == "kPa7bsKwL-c"
+    assert d2["cached"] is True
+    assert calls["n"] == 1
+
+
+def test_music_chart_ui_and_icon_only_shortcuts(client):
+    res_html = client.get("/")
+    assert res_html.status_code == 200
+    html = res_html.get_data(as_text=True)
+
+    assert "./styles.css?v=21" in html
+    assert "./app.js?v=21" in html
+    assert 'id="musicChartSection"' in html
+    assert 'id="musicChartTabs"' in html
+    assert 'id="musicChartGrid"' in html
+    assert 'id="musicCatalogModal"' in html
+    assert 'id="exportMusicCsvBtn"' in html
+    assert 'id="exportMusicJsonBtn"' in html
+
+    ott_idx = html.index('id="mainSliderSection"')
+    music_idx = html.index('id="musicChartSection"')
+    rec_idx = html.index('id="recommendControlsWrap"')
+    assert ott_idx < music_idx < rec_idx
+
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(base_dir, "docs", "styles.css"), encoding="utf-8") as f:
+        css = f.read()
+    with open(os.path.join(base_dir, "docs", "app.js"), encoding="utf-8") as f:
+        js = f.read()
+
+    for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
+        assert f".music-platform-icon-link.pf-{pf}" in css
+        assert f"{pf}:" in js
+
+    # 바로가기가 텍스트 라벨 없이 순수 SVG 아이콘으로만 렌더링되는지 검증
+    assert '>${svg}</a>`' in js
+    assert 'aria-label="${escapeHtml(tooltip)}"' in js

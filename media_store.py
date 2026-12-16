@@ -18,7 +18,7 @@ DOWNLOAD_TIMEOUT = 10
 
 
 def ensure_media_dirs():
-    for sub in ("posters", "logos", "yt", "profiles"):
+    for sub in ("posters", "logos", "yt", "profiles", "music"):
         os.makedirs(os.path.join(MEDIA_CACHE_DIR, sub), exist_ok=True)
 
 
@@ -63,6 +63,15 @@ def build_yt_thumb_cache_url(video_id):
     if not video_id or not SAFE_YT_ID_RE.match(str(video_id)):
         return None
     return f"/api/media/yt/{video_id}"
+
+
+def build_music_artwork_cache_url(artwork_filename):
+    if not artwork_filename:
+        return None
+    clean_name = str(artwork_filename).lstrip("/")
+    if not SAFE_IMAGE_NAME_RE.match(clean_name):
+        return None
+    return f"/api/media/music/{clean_name}"
 
 
 def _atomic_download(urls, dest_path):
@@ -167,13 +176,48 @@ def get_or_cache_yt_thumb(video_id):
     return None, None
 
 
+ALLOWED_MUSIC_ARTWORK_PREFIXES = (
+    "https://is1-ssl.mzstatic.com/",
+    "https://is2-ssl.mzstatic.com/",
+    "https://is3-ssl.mzstatic.com/",
+    "https://is4-ssl.mzstatic.com/",
+    "https://is5-ssl.mzstatic.com/",
+    "https://i.ytimg.com/",
+    "https://img.youtube.com/",
+    "https://image.tmdb.org/",
+)
+
+
+def get_or_cache_music_artwork(filename, remote_url=None):
+    clean_name = str(filename or "").lstrip("/")
+    if not SAFE_IMAGE_NAME_RE.match(clean_name):
+        return None, None
+
+    ensure_media_dirs()
+    local_path = os.path.join(MEDIA_CACHE_DIR, "music", clean_name)
+    mime = _guess_mimetype(clean_name)
+
+    if os.path.isfile(local_path) and os.path.getsize(local_path) > 0:
+        db.record_api_metric("thumb", hit=True)
+        return local_path, mime
+
+    target_url = (remote_url or db.get_music_artwork_remote_url(clean_name) or "").strip()
+    if not target_url or not any(target_url.startswith(pref) for pref in ALLOWED_MUSIC_ARTWORK_PREFIXES):
+        return None, None
+
+    db.record_api_metric("thumb", hit=False)
+    if _atomic_download([target_url], local_path):
+        return local_path, mime
+    return None, None
+
+
 def get_media_storage_stats():
     ensure_media_dirs()
     files_count = 0
     total_bytes = 0
-    by_kind = {"posters": 0, "logos": 0, "yt": 0, "profiles": 0}
+    by_kind = {"posters": 0, "logos": 0, "yt": 0, "profiles": 0, "music": 0}
 
-    for sub in ("posters", "logos", "yt", "profiles"):
+    for sub in ("posters", "logos", "yt", "profiles", "music"):
         folder = os.path.join(MEDIA_CACHE_DIR, sub)
         if not os.path.isdir(folder):
             continue

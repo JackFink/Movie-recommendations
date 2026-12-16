@@ -36,6 +36,8 @@ CACHE_TABLES = (
     "ott_providers",
     "movie_ott_providers",
     "kr_theatrical_releases",
+    "music_tracks",
+    "music_chart_entries",
     "api_query_cache",
     "api_usage_stats",
     "collector_status",
@@ -356,6 +358,43 @@ def init_db():
         )
         """,
         _create_index_sql(CACHE_SCHEMA, "idx_kr_theatrical_date", "kr_theatrical_releases", "kr_release_date"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.music_tracks (
+            track_key TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            artist_name TEXT NOT NULL,
+            album_name TEXT,
+            release_year INTEGER,
+            release_date TEXT,
+            genre TEXT,
+            duration_ms INTEGER,
+            itunes_track_id TEXT,
+            youtube_video_id TEXT,
+            movie_id INTEGER,
+            artwork_remote_url TEXT,
+            artwork_filename TEXT,
+            preview_url TEXT,
+            source_provider TEXT NOT NULL,
+            metadata_enriched INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        _create_index_sql(CACHE_SCHEMA, "idx_music_tracks_year", "music_tracks", "release_year"),
+        _create_index_sql(CACHE_SCHEMA, "idx_music_tracks_artist", "music_tracks", "artist_name"),
+        _create_index_sql(CACHE_SCHEMA, "idx_music_tracks_yt", "music_tracks", "youtube_video_id"),
+        _create_index_sql(CACHE_SCHEMA, "idx_music_tracks_itunes", "music_tracks", "itunes_track_id"),
+        _create_index_sql(CACHE_SCHEMA, "idx_music_tracks_artwork", "music_tracks", "artwork_filename"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.music_chart_entries (
+            chart_code TEXT NOT NULL,
+            rank_order INTEGER NOT NULL,
+            track_key TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (chart_code, rank_order)
+        )
+        """,
+        _create_index_sql(CACHE_SCHEMA, "idx_music_chart_track", "music_chart_entries", "track_key"),
         f"""
         CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.collector_status (
             id INTEGER PRIMARY KEY,
@@ -2325,6 +2364,8 @@ def get_datacenter_stats():
         trailer_cnt = cur.fetchone()["cnt"]
         cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.media_cache WHERE ost_checked = 1")
         ost_cnt = cur.fetchone()["cnt"]
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.music_tracks")
+        music_tracks_cnt = cur.fetchone()["cnt"]
         cur.execute(f"SELECT last_run_at, movies_synced, status FROM {CACHE_SCHEMA}.collector_status WHERE id = 1")
         c_row = cur.fetchone()
     return {
@@ -2342,6 +2383,336 @@ def get_datacenter_stats():
         "cached_queries": int(query_cache_cnt),
         "cached_trailers": int(trailer_cnt),
         "cached_osts": int(ost_cnt),
+        "music_tracks_count": int(music_tracks_cnt),
         "api_usage": get_api_usage_stats(),
         "collector": dict(c_row) if c_row else None,
     }
+
+
+def get_music_track(track_key):
+    if not track_key:
+        return None
+    p = _ph()
+    sql = f"SELECT * FROM {CACHE_SCHEMA}.music_tracks WHERE track_key = {p}"
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(track_key),))
+        row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def find_existing_music_track(itunes_track_id=None, youtube_video_id=None, title=None, artist_name=None):
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        if itunes_track_id:
+            cur.execute(
+                f"SELECT * FROM {CACHE_SCHEMA}.music_tracks WHERE itunes_track_id = {p} LIMIT 1",
+                (str(itunes_track_id),),
+            )
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+        if youtube_video_id:
+            cur.execute(
+                f"SELECT * FROM {CACHE_SCHEMA}.music_tracks WHERE youtube_video_id = {p} LIMIT 1",
+                (str(youtube_video_id),),
+            )
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+        if title and artist_name:
+            cur.execute(
+                f"""
+                SELECT * FROM {CACHE_SCHEMA}.music_tracks
+                WHERE LOWER(title) = LOWER({p}) AND LOWER(artist_name) = LOWER({p})
+                LIMIT 1
+                """,
+                (str(title).strip(), str(artist_name).strip()),
+            )
+            row = cur.fetchone()
+            if row:
+                return dict(row)
+    return None
+
+
+def get_music_artwork_remote_url(artwork_filename):
+    if not artwork_filename:
+        return None
+    p = _ph()
+    sql = f"""
+        SELECT artwork_remote_url
+        FROM {CACHE_SCHEMA}.music_tracks
+        WHERE artwork_filename = {p} AND artwork_remote_url IS NOT NULL AND artwork_remote_url != ''
+        LIMIT 1
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(artwork_filename),))
+        row = cur.fetchone()
+    return row["artwork_remote_url"] if row else None
+
+
+def upsert_music_tracks(tracks):
+    if not tracks:
+        return 0
+    p = _ph()
+    now = _now_iso()
+    sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.music_tracks (
+            track_key, title, artist_name, album_name, release_year, release_date,
+            genre, duration_ms, itunes_track_id, youtube_video_id, movie_id,
+            artwork_remote_url, artwork_filename, preview_url, source_provider,
+            metadata_enriched, created_at, updated_at
+        )
+        VALUES (
+            {p}, {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p},
+            {p}, {p}, {p}
+        )
+        ON CONFLICT (track_key) DO UPDATE SET
+            title = COALESCE(NULLIF(EXCLUDED.title, ''), music_tracks.title),
+            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_tracks.artist_name),
+            album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_tracks.album_name),
+            release_year = COALESCE(EXCLUDED.release_year, music_tracks.release_year),
+            release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_tracks.release_date),
+            genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_tracks.genre),
+            duration_ms = COALESCE(EXCLUDED.duration_ms, music_tracks.duration_ms),
+            itunes_track_id = COALESCE(NULLIF(EXCLUDED.itunes_track_id, ''), music_tracks.itunes_track_id),
+            youtube_video_id = COALESCE(NULLIF(EXCLUDED.youtube_video_id, ''), music_tracks.youtube_video_id),
+            movie_id = COALESCE(EXCLUDED.movie_id, music_tracks.movie_id),
+            artwork_remote_url = COALESCE(NULLIF(EXCLUDED.artwork_remote_url, ''), music_tracks.artwork_remote_url),
+            artwork_filename = COALESCE(NULLIF(EXCLUDED.artwork_filename, ''), music_tracks.artwork_filename),
+            preview_url = COALESCE(NULLIF(EXCLUDED.preview_url, ''), music_tracks.preview_url),
+            metadata_enriched = CASE
+                WHEN EXCLUDED.metadata_enriched = 1 OR music_tracks.metadata_enriched = 1 THEN 1
+                ELSE 0
+            END,
+            updated_at = EXCLUDED.updated_at
+    """
+    count = 0
+    with get_conn() as conn:
+        cur = conn.cursor()
+        for t in tracks:
+            tkey = (t.get("track_key") or "").strip()
+            title = (t.get("title") or "").strip()
+            artist = (t.get("artist_name") or "").strip() or "Unknown Artist"
+            if not tkey or not title:
+                continue
+            rel_year = t.get("release_year")
+            try:
+                rel_year = int(rel_year) if rel_year else None
+            except (TypeError, ValueError):
+                rel_year = None
+            dur_ms = t.get("duration_ms")
+            try:
+                dur_ms = int(dur_ms) if dur_ms else None
+            except (TypeError, ValueError):
+                dur_ms = None
+            mid = t.get("movie_id")
+            try:
+                mid = int(mid) if mid else None
+            except (TypeError, ValueError):
+                mid = None
+            cur.execute(
+                sql,
+                (
+                    tkey,
+                    title,
+                    artist,
+                    (t.get("album_name") or "").strip() or None,
+                    rel_year,
+                    (t.get("release_date") or "").strip() or None,
+                    (t.get("genre") or "").strip() or None,
+                    dur_ms,
+                    (str(t["itunes_track_id"]).strip() if t.get("itunes_track_id") else None),
+                    (str(t["youtube_video_id"]).strip() if t.get("youtube_video_id") else None),
+                    mid,
+                    (t.get("artwork_remote_url") or "").strip() or None,
+                    (t.get("artwork_filename") or "").strip() or None,
+                    (t.get("preview_url") or "").strip() or None,
+                    (t.get("source_provider") or "official").strip(),
+                    1 if t.get("metadata_enriched") else 0,
+                    now,
+                    now,
+                ),
+            )
+            count += 1
+    return count
+
+
+def replace_music_chart_entries(chart_code, track_keys_ordered):
+    if not chart_code:
+        return 0
+    p = _ph()
+    now = _now_iso()
+    clean_keys = [str(k).strip() for k in (track_keys_ordered or []) if str(k).strip()]
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"DELETE FROM {CACHE_SCHEMA}.music_chart_entries WHERE chart_code = {p}",
+            (str(chart_code),),
+        )
+        insert_sql = f"""
+            INSERT INTO {CACHE_SCHEMA}.music_chart_entries (chart_code, rank_order, track_key, updated_at)
+            VALUES ({p}, {p}, {p}, {p})
+        """
+        for idx, tkey in enumerate(clean_keys, start=1):
+            cur.execute(insert_sql, (str(chart_code), idx, tkey, now))
+    return len(clean_keys)
+
+
+def fetch_music_chart(chart_code, limit=20):
+    p = _ph()
+    sql = f"""
+        SELECT
+            ce.chart_code,
+            ce.rank_order,
+            ce.updated_at AS chart_updated_at,
+            mt.track_key,
+            mt.title,
+            mt.artist_name,
+            mt.album_name,
+            mt.release_year,
+            mt.release_date,
+            mt.genre,
+            mt.duration_ms,
+            mt.itunes_track_id,
+            mt.youtube_video_id,
+            mt.movie_id,
+            mt.artwork_remote_url,
+            mt.artwork_filename,
+            mt.preview_url,
+            mt.source_provider,
+            mt.metadata_enriched,
+            mv.title AS movie_title
+        FROM {CACHE_SCHEMA}.music_chart_entries ce
+        JOIN {CACHE_SCHEMA}.music_tracks mt ON mt.track_key = ce.track_key
+        LEFT JOIN {CACHE_SCHEMA}.movies mv ON mv.id = mt.movie_id
+        WHERE ce.chart_code = {p}
+        ORDER BY ce.rank_order ASC
+        LIMIT {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(chart_code), int(limit)))
+        rows = [dict(r) for r in cur.fetchall()]
+    updated_at = rows[0]["chart_updated_at"] if rows else None
+    return {
+        "chart_code": str(chart_code),
+        "updated_at": updated_at,
+        "items": rows,
+    }
+
+
+def update_music_track_youtube_id(track_key, youtube_video_id):
+    if not track_key or not youtube_video_id:
+        return False
+    p = _ph()
+    now = _now_iso()
+    sql = f"""
+        UPDATE {CACHE_SCHEMA}.music_tracks
+        SET youtube_video_id = {p}, updated_at = {p}
+        WHERE track_key = {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (str(youtube_video_id).strip(), now, str(track_key).strip()))
+        return cur.rowcount > 0
+
+
+def fetch_music_tracks_catalog(query=None, year=None, genre=None, limit=100, offset=0):
+    p = _ph()
+    wheres = []
+    params = []
+    if query and str(query).strip():
+        q_like = f"%{str(query).strip().lower()}%"
+        wheres.append(
+            f"(LOWER(mt.title) LIKE {p} OR LOWER(mt.artist_name) LIKE {p} OR LOWER(COALESCE(mt.album_name, '')) LIKE {p})"
+        )
+        params.extend([q_like, q_like, q_like])
+    if year:
+        try:
+            wheres.append(f"mt.release_year = {p}")
+            params.append(int(year))
+        except (TypeError, ValueError):
+            pass
+    if genre and str(genre).strip():
+        wheres.append(f"LOWER(COALESCE(mt.genre, '')) = LOWER({p})")
+        params.append(str(genre).strip())
+
+    where_sql = ("WHERE " + " AND ".join(wheres)) if wheres else ""
+    count_sql = f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.music_tracks mt {where_sql}"
+    list_sql = f"""
+        SELECT
+            mt.*,
+            mv.title AS movie_title
+        FROM {CACHE_SCHEMA}.music_tracks mt
+        LEFT JOIN {CACHE_SCHEMA}.movies mv ON mv.id = mt.movie_id
+        {where_sql}
+        ORDER BY
+            CASE WHEN mt.release_year IS NULL THEN 1 ELSE 0 END ASC,
+            mt.release_year DESC,
+            mt.updated_at DESC,
+            mt.title ASC
+        LIMIT {p} OFFSET {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(count_sql, tuple(params))
+        total = int(cur.fetchone()["cnt"])
+        cur.execute(list_sql, tuple(params + [int(limit), int(offset)]))
+        items = [dict(r) for r in cur.fetchall()]
+    return {"total": total, "items": items}
+
+
+def get_music_catalog_stats():
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.music_tracks")
+        total_tracks = int(cur.fetchone()["cnt"])
+        cur.execute(
+            f"SELECT COUNT(DISTINCT artist_name) AS cnt FROM {CACHE_SCHEMA}.music_tracks WHERE artist_name IS NOT NULL AND artist_name != ''"
+        )
+        total_artists = int(cur.fetchone()["cnt"])
+        cur.execute(
+            f"SELECT COUNT(DISTINCT album_name) AS cnt FROM {CACHE_SCHEMA}.music_tracks WHERE album_name IS NOT NULL AND album_name != ''"
+        )
+        total_albums = int(cur.fetchone()["cnt"])
+        cur.execute(
+            f"""
+            SELECT DISTINCT release_year
+            FROM {CACHE_SCHEMA}.music_tracks
+            WHERE release_year IS NOT NULL
+            ORDER BY release_year DESC
+            LIMIT 30
+            """
+        )
+        years = [int(r["release_year"]) for r in cur.fetchall() if r["release_year"] is not None]
+    return {
+        "total_tracks": total_tracks,
+        "total_artists": total_artists,
+        "total_albums": total_albums,
+        "years": years,
+    }
+
+
+def fetch_ost_seed_movies(limit=25):
+    p = _ph()
+    sql = f"""
+        SELECT
+            m.id, m.title, m.original_title, m.release_date, m.release_year,
+            m.poster_path, m.popularity,
+            mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
+        FROM {CACHE_SCHEMA}.movies m
+        LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = m.id
+        ORDER BY
+            CASE WHEN mc.ost_id IS NOT NULL AND mc.ost_id != '' THEN 0 ELSE 1 END ASC,
+            m.popularity DESC
+        LIMIT {p}
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (int(limit),))
+        return [dict(r) for r in cur.fetchall()]

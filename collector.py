@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 import db
 import media_store
+import music_client
 from tmdb_api_client import (
     get_tmdb_api_key,
     get_genres,
@@ -129,13 +130,21 @@ def run_collection_cycle(seed_pages=5, prefetch_trailers_limit=55):
         prefetched += 1
         time.sleep(0.08)
 
+    # 5. 국내·해외 공식 음악 순위 6종 수집 및 음원 메타데이터(곡·앨범·가수·연도) 축적
+    music_synced = 0
+    try:
+        music_synced = music_client.sync_all_music_charts(limit=20, prefetch_artworks=True)
+    except Exception as exc:
+        logger.warning("음악 차트 동기화 중 예외 발생(무시하고 계속 진행): %s", exc)
+
     db.update_collector_status(total_movies, "ok")
     logger.info(
-        "수집 완료: 인기 %s건, OTT 매핑 %s건, 한국 상영관 개봉일 신규 %s건, 예고편 신규 %s건",
+        "수집 완료: 인기 %s건, OTT 매핑 %s건, 한국 상영관 개봉일 신규 %s건, 예고편 신규 %s건, 음원 차트 %s건",
         total_movies,
         ott_synced_links,
         kr_detail_fetched,
         prefetched,
+        music_synced,
     )
     return total_movies
 

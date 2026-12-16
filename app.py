@@ -8,6 +8,7 @@ from flask_cors import CORS
 import db
 import auth
 import media_store
+import music_client
 from tmdb_api_client import (
     get_tmdb_api_key,
     get_youtube_api_key,
@@ -422,6 +423,17 @@ def api_media_yt(video_id):
         return ("", 204)
     ensure_db_ready()
     local_path, mime = media_store.get_or_cache_yt_thumb(video_id)
+    if not local_path:
+        abort(404)
+    return send_file(local_path, mimetype=mime, max_age=2592000)
+
+
+@app.route("/api/media/music/<filename>", methods=["GET", "OPTIONS"])
+def api_media_music_artwork(filename):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+    local_path, mime = media_store.get_or_cache_music_artwork(filename)
     if not local_path:
         abort(404)
     return send_file(local_path, mimetype=mime, max_age=2592000)
@@ -1735,6 +1747,96 @@ def api_popular_movies():
             db.upsert_movies(fetched)
             rows = db.query_recommendations(limit=20)
     return jsonify(rows)
+
+
+# -------------------------
+# 국내 · 해외 공식 음악 순위 및 누적 음원 카탈로그 API (방식 A)
+# -------------------------
+
+@app.route("/api/music/charts", methods=["GET", "OPTIONS"])
+def api_music_charts():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    chart_code = (request.args.get("chart") or "kr_popular").strip()
+    if chart_code not in music_client.MUSIC_CHART_MAP:
+        chart_code = "kr_popular"
+
+    limit = _parse_optional_int(request.args.get("limit")) or 20
+    limit = max(1, min(limit, 50))
+    force_refresh = (request.args.get("refresh") or "").strip().lower() == "true"
+
+    result = music_client.get_or_sync_music_chart(
+        chart_code=chart_code,
+        limit=limit,
+        force_refresh=force_refresh,
+    )
+    return jsonify(
+        {
+            "chart": result["chart"],
+            "updated_at": result["updated_at"],
+            "cached": result["cached"],
+            "count": len(result["items"]),
+            "items": result["items"],
+            "available_charts": music_client.MUSIC_CHARTS,
+            "platforms": music_client.DOMESTIC_MUSIC_PLATFORMS,
+            "catalog_stats": db.get_music_catalog_stats(),
+        }
+    )
+
+
+@app.route("/api/music/tracks", methods=["GET", "OPTIONS"])
+def api_music_tracks_catalog():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    query = (request.args.get("q") or "").strip() or None
+    year = _parse_optional_int(request.args.get("year"))
+    genre = (request.args.get("genre") or "").strip() or None
+    limit = _parse_optional_int(request.args.get("limit")) or 100
+    limit = max(1, min(limit, 300))
+    offset = max(0, _parse_optional_int(request.args.get("offset")) or 0)
+
+    data = db.fetch_music_tracks_catalog(
+        query=query,
+        year=year,
+        genre=genre,
+        limit=limit,
+        offset=offset,
+    )
+    serialized = [
+        music_client.serialize_music_track(r, rank_order=offset + idx + 1)
+        for idx, r in enumerate(data["items"])
+    ]
+    return jsonify(
+        {
+            "total": data["total"],
+            "count": len(serialized),
+            "offset": offset,
+            "limit": limit,
+            "items": serialized,
+            "stats": db.get_music_catalog_stats(),
+            "platforms": music_client.DOMESTIC_MUSIC_PLATFORMS,
+        }
+    )
+
+
+@app.route("/api/music/tracks/<track_key>/video", methods=["GET", "OPTIONS"])
+def api_music_track_resolve_video(track_key):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    clean_key = (track_key or "").strip()
+    if not clean_key:
+        return jsonify({"error": "유효한 track_key가 필요합니다."}), 400
+
+    resolved = music_client.resolve_track_youtube_video(clean_key)
+    if not resolved:
+        return jsonify({"error": "해당 음원 정보를 찾을 수 없습니다."}), 404
+    return jsonify(resolved)
 
 
 if __name__ == "__main__":

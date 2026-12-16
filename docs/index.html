@@ -10,9 +10,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=20">
+    <link rel="stylesheet" href="./styles.css?v=21">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=20" defer></script>
+    <script src="./app.js?v=21" defer></script>
 </head>
 
 <body>
@@ -118,6 +118,31 @@
                         <polyline points="9.25 21.53 14.75 12 9.25 2.47"></polyline>
                     </svg>
                 </button>
+            </div>
+        </section>
+
+        <!-- 국내 · 해외 실시간 공식 음악 순위 섹션 (방식 A · 곡/앨범/가수/연도 DB 축적 · 8대 음원 플랫폼 아이콘 바로가기) -->
+        <section id="musicChartSection" class="music-chart-section" aria-label="국내 및 해외 인기 음악 순위">
+            <div class="music-header-row">
+                <div class="music-heading-group">
+                    <h2>국내 · 해외 인기 음악 순위</h2>
+                    <span id="musicCatalogStatsBadge" class="music-catalog-badge">누적 음원 데이터 집계 중...</span>
+                </div>
+                <div class="music-header-actions">
+                    <button type="button" id="openMusicCatalogBtn" class="btn-mini">누적 음원 데이터셋 보기</button>
+                </div>
+            </div>
+
+            <div class="music-tabs-bar">
+                <nav id="musicChartTabs" class="ott-mode-strip" role="tablist" aria-label="음악 순위 차트 선택"></nav>
+            </div>
+
+            <div class="slider-subbar">
+                <span id="musicChartSummaryText" class="slider-summary-text">공식 음악 순위를 불러오는 중입니다...</span>
+            </div>
+
+            <div id="musicChartGrid" class="music-chart-grid">
+                <div class="slider-empty-state">음악 순위 데이터를 불러오는 중입니다...</div>
             </div>
         </section>
 
@@ -541,6 +566,33 @@
                 <iframe id="videoIframe" src="" title="YouTube 영상 플레이어"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowfullscreen></iframe>
+            </div>
+        </div>
+    </div>
+
+    <!-- 9. 누적 음원 메타데이터(곡 · 앨범 · 가수 · 연도) 데이터셋 모달 -->
+    <div id="musicCatalogModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="musicCatalogModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <h2 id="musicCatalogModalTitle">누적 음원 데이터셋 (곡 · 앨범 · 가수 · 연도)</h2>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="exportMusicCsvBtn" class="btn-mini">CSV 저장</button>
+                    <button type="button" id="exportMusicJsonBtn" class="btn-mini">JSON 저장</button>
+                    <button type="button" id="closeMusicCatalogModalBtn" class="btn">닫기</button>
+                </div>
+            </div>
+            <div class="modal-body">
+                <form id="musicCatalogFilterForm" class="music-catalog-filter-row">
+                    <input type="text" id="musicCatalogSearchInput" class="field-control"
+                        placeholder="곡명, 앨범명, 가수명으로 검색">
+                    <select id="musicCatalogYearSelect" class="field-control" aria-label="발매 연도 필터">
+                        <option value="">전체 발매 연도</option>
+                    </select>
+                    <button type="submit" class="btn btn-primary" style="flex-shrink:0;">조회</button>
+                </form>
+                <div id="musicCatalogSummaryBar" class="music-catalog-summary-bar"></div>
+                <div id="musicCatalogListBody" class="music-catalog-list"></div>
             </div>
         </div>
     </div>
