@@ -276,6 +276,208 @@ a:focus-visible {
     user-select: none;
 }
 
+/* 계정 아이콘 클릭 시 열리는 흰색(#ffffff) 요약 팝업창 */
+.account-summary-popover {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 348px;
+    max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 86px);
+    overflow-y: auto;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    border: 1.5px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
+    padding: 14px;
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+    z-index: 95;
+}
+
+.account-summary-popover.open {
+    display: flex;
+}
+
+.popover-user-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.popover-user-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: var(--accent-crimson);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.95rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    object-fit: cover;
+}
+
+.popover-user-avatar.guest {
+    background: rgba(15, 23, 42, 0.08);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+}
+
+.popover-user-meta {
+    min-width: 0;
+    flex: 1;
+}
+
+.popover-user-name {
+    font-size: 0.93rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.popover-user-sub {
+    font-size: 0.77rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.popover-section {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.popover-sec-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.popover-sec-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.popover-link-btn {
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: border-color 180ms ease, color 180ms ease, background-color 180ms ease;
+}
+
+.popover-link-btn:hover {
+    border-color: var(--accent-crimson);
+    color: #be123c;
+    background: rgba(225, 29, 72, 0.06);
+}
+
+.popover-taste-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.popover-taste-pills .taste-pill {
+    background: #f8fafc;
+    font-size: 0.74rem;
+    padding: 2px 8px;
+}
+
+.popover-mini-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.popover-mini-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 7px;
+    background: #f8fafc;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    text-align: left;
+    color: var(--text-primary);
+    transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.popover-mini-item:hover {
+    border-color: var(--accent-crimson);
+    background: rgba(225, 29, 72, 0.05);
+}
+
+.popover-mini-poster {
+    width: 28px;
+    height: 42px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: rgba(15, 23, 42, 0.08);
+    flex-shrink: 0;
+}
+
+.popover-mini-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.popover-mini-title {
+    font-size: 0.81rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.popover-mini-meta {
+    font-size: 0.73rem;
+    color: var(--text-secondary);
+}
+
+.popover-empty-note {
+    font-size: 0.77rem;
+    color: var(--text-muted);
+    padding: 4px 2px;
+}
+
+.popover-footer-actions {
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 10px;
+    display: flex;
+    gap: 8px;
+}
+
+.popover-footer-actions .btn {
+    flex: 1;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.82rem;
+}
+
 .user-chip {
     display: inline-flex;
     align-items: center;
@@ -336,7 +538,7 @@ a:focus-visible {
 
 /* 서버 및 API 캐시 절감률 패널 */
 .server-panel {
-    background: var(--bg-surface);
+    background: #ffffff;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     padding: 16px 18px;
@@ -1053,13 +1255,13 @@ select.field-control option {
     margin-bottom: 8px;
 }
 
-/* 모달 공통: 박스의 테두리는 남기고 배경은 투명하게 */
+/* 모달 및 팝업 공통: 박스의 테두리 유지 + 바탕색 흰색(#ffffff) */
 .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(255, 255, 255, 0.42);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(15, 23, 42, 0.36);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     display: none;
     align-items: center;
     justify-content: center;
@@ -1072,12 +1274,11 @@ select.field-control option {
 }
 
 .modal-card {
-    background: transparent !important;
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    background: #ffffff !important;
+    background-color: #ffffff !important;
     border: 1.5px solid var(--border-strong);
     border-radius: var(--radius-lg);
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.12);
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
     width: 100%;
     max-width: 820px;
     max-height: 88vh;

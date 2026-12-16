@@ -10,22 +10,26 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=11">
+    <link rel="stylesheet" href="./styles.css?v=12">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=11" defer></script>
+    <script src="./app.js?v=12" defer></script>
 </head>
 
 <body>
-    <!-- 우측 상단 고정(fixed) 원형 계정 아이콘 -->
+    <!-- 우측 상단 고정(fixed) 원형 계정 아이콘 및 클릭 시 열리는 흰색 요약 팝업 -->
     <div id="authActionArea" class="floating-account-corner" aria-label="계정 메뉴">
-        <button type="button" id="openAuthModalBtn" class="account-icon-btn guest" aria-label="로그인 / 회원가입"
-            title="로그인 / 회원가입">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                <circle cx="12" cy="7" r="4"></circle>
-            </svg>
-        </button>
+        <div id="accountIconSlot">
+            <button type="button" id="accountSummaryToggleBtn" class="account-icon-btn guest"
+                aria-label="계정 요약 메뉴 열기" aria-expanded="false" aria-controls="accountSummaryPopover"
+                title="계정 및 내 영화 요약 보기">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                </svg>
+            </button>
+        </div>
+        <div id="accountSummaryPopover" class="account-summary-popover" role="region" aria-label="내 계정 및 영화 요약 목록"></div>
     </div>
 
     <div class="page-shell">

@@ -89,6 +89,10 @@
         personSort: 'popularity',
         returnToPerson: null,
         pendingOpenPrefAfterLogin: false,
+        summaryPopoverOpen: false,
+        summaryWishItems: [],
+        summaryWatchedItems: [],
+        summaryLoading: false,
     };
 
     const els = {
@@ -175,8 +179,10 @@
         wishBatchAddBtn: document.getElementById('wishBatchAddBtn'),
         wishSearchResults: document.getElementById('wishSearchResults'),
 
-        // 로그인 모달
+        // 로그인 모달 & 우측 상단 계정 요약 팝업
         authActionArea: document.getElementById('authActionArea'),
+        accountIconSlot: document.getElementById('accountIconSlot'),
+        accountSummaryPopover: document.getElementById('accountSummaryPopover'),
         authModal: document.getElementById('authModal'),
         closeAuthModalBtn: document.getElementById('closeAuthModalBtn'),
         googleBtnContainer: document.getElementById('googleBtnContainer'),
@@ -292,27 +298,231 @@
     `;
 
     function renderAuthHeader() {
-        if (!els.authActionArea) return;
+        const slot = els.accountIconSlot || els.authActionArea;
+        if (!slot) return;
+        const expanded = state.summaryPopoverOpen ? 'true' : 'false';
         if (state.currentUser) {
             const name = state.currentUser.display_name || state.currentUser.email;
             const initial = (name || 'U').slice(0, 1).toUpperCase();
             const avatarInner = state.currentUser.avatar_url
                 ? `<img class="account-icon-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
                 : `<span class="account-icon-initial" aria-hidden="true">${escapeHtml(initial)}</span>`;
-            const label = `${name} (${state.currentUser.email}) · 계정 및 취향 설정`;
-            els.authActionArea.innerHTML = `
-                <button type="button" id="openAccountModalBtn" class="account-icon-btn logged-in" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+            const label = `${name} (${state.currentUser.email}) · 계정 및 내 영화 요약 열기`;
+            slot.innerHTML = `
+                <button type="button" id="accountSummaryToggleBtn" class="account-icon-btn logged-in" aria-label="${escapeHtml(label)}" aria-expanded="${expanded}" aria-controls="accountSummaryPopover" title="${escapeHtml(label)}">
                     ${avatarInner}
                 </button>
             `;
-            document.getElementById('openAccountModalBtn').addEventListener('click', () => openAccountModal());
         } else {
-            els.authActionArea.innerHTML = `
-                <button type="button" id="openAuthModalBtn" class="account-icon-btn guest" aria-label="로그인 / 회원가입" title="로그인 / 회원가입">
+            slot.innerHTML = `
+                <button type="button" id="accountSummaryToggleBtn" class="account-icon-btn guest" aria-label="계정 및 내 영화 요약 열기" aria-expanded="${expanded}" aria-controls="accountSummaryPopover" title="계정 및 내 영화 요약 보기">
                     ${USER_SILHOUETTE_SVG}
                 </button>
             `;
-            document.getElementById('openAuthModalBtn').addEventListener('click', openAuthModal);
+        }
+        const toggleBtn = document.getElementById('accountSummaryToggleBtn');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleAccountSummaryPopover();
+            });
+        }
+        if (state.summaryPopoverOpen) {
+            renderAccountSummaryPopover();
+        }
+    }
+
+    function buildTastePillsSummaryHtml() {
+        const p = state.prefs || {};
+        const prefNames = (p.preferred_genres || []).map((id) => state.genreMap[id]).filter(Boolean);
+        const exclNames = (p.excluded_genres || []).map((id) => state.genreMap[id]).filter(Boolean);
+        const ottNames = (p.preferred_providers || []).map((id) => state.ottMapById[id]?.name).filter(Boolean);
+        const langNames = (p.preferred_languages || []).map((c) => LANG_LABELS[c] || c);
+        const modeLabel = TASTE_MODE_LABELS[p.taste_mode] || TASTE_MODE_LABELS.balanced;
+
+        const pills = [`<span class="taste-pill">${escapeHtml(modeLabel)}</span>`];
+        if (ottNames.length > 0) {
+            pills.push(`<span class="taste-pill">OTT: ${escapeHtml(ottNames.join(' · '))}</span>`);
+        }
+        if (prefNames.length > 0) {
+            pills.push(`<span class="taste-pill">선호: ${escapeHtml(prefNames.join(' · '))}</span>`);
+        }
+        if (exclNames.length > 0) {
+            pills.push(`<span class="taste-pill excl">제외: ${escapeHtml(exclNames.join(' · '))}</span>`);
+        }
+        if (langNames.length > 0) {
+            pills.push(`<span class="taste-pill">국가: ${escapeHtml(langNames.join(' · '))}</span>`);
+        }
+        if (Number(p.min_rating || 0) > 0) {
+            pills.push(`<span class="taste-pill">최소 ★${Number(p.min_rating).toFixed(1)}</span>`);
+        }
+        if (prefNames.length === 0 && (p.learned_genres || []).length > 0) {
+            const learned = p.learned_genres.map((g) => g.name).join(' · ');
+            pills.push(`<span class="taste-pill">학습 관심: ${escapeHtml(learned)}</span>`);
+        }
+        return pills.join('');
+    }
+
+    function renderMiniMovieRowsHtml(items, kind) {
+        if (state.summaryLoading && (!items || items.length === 0)) {
+            return '<div class="popover-empty-note">목록을 불러오는 중...</div>';
+        }
+        if (!items || items.length === 0) {
+            return `<div class="popover-empty-note">${kind === 'wish' ? '담아둔 보고 싶은 영화가 없습니다.' : '아직 시청 완료한 영화가 없습니다.'}</div>`;
+        }
+        return `<div class="popover-mini-list">${items.slice(0, 3).map((item) => {
+            const fb = item.poster_path ? `https://image.tmdb.org/t/p/w200${item.poster_path}` : '';
+            const posterHtml = item.poster_path
+                ? `<img class="popover-mini-poster" ${mediaImgAttrs(item.poster_small_cache_url, fb)} alt="">`
+                : `<span class="popover-mini-poster" aria-hidden="true"></span>`;
+            const title = item.movie_title || item.title || `영화 #${item.movie_id}`;
+            let metaText = '';
+            if (kind === 'watched') {
+                const hasRating = item.user_rating !== null && item.user_rating !== undefined;
+                metaText = hasRating
+                    ? `내 별점 ★ ${Number(item.user_rating).toFixed(1)}`
+                    : (item.release_date ? `${item.release_date.slice(0, 4)} · 시청 완료` : '시청 완료');
+            } else {
+                const yr = item.release_date ? item.release_date.slice(0, 4) : '';
+                const tm = item.vote_average ? `TMDB ★ ${Number(item.vote_average).toFixed(1)}` : '';
+                metaText = [yr, tm].filter(Boolean).join(' · ') || '보고 싶은 영화';
+            }
+            return `
+                <button type="button" class="popover-mini-item" data-pop-movie-id="${item.movie_id}">
+                    ${posterHtml}
+                    <span class="popover-mini-info">
+                        <span class="popover-mini-title" style="display:block;">${escapeHtml(title)}</span>
+                        <span class="popover-mini-meta" style="display:block;">${escapeHtml(metaText)}</span>
+                    </span>
+                </button>
+            `;
+        }).join('')}</div>`;
+    }
+
+    function renderAccountSummaryPopover() {
+        if (!els.accountSummaryPopover) return;
+        const u = state.currentUser;
+        const wishCount = state.summaryLoading
+            ? Number(els.wishlistCountBadge?.textContent || 0)
+            : state.summaryWishItems.length;
+        const watchedCount = state.summaryLoading
+            ? Number(els.watchedCountBadge?.textContent || 0)
+            : state.summaryWatchedItems.length;
+
+        let headHtml = '';
+        if (u) {
+            const name = u.display_name || u.email;
+            const initial = (name || 'U').slice(0, 1).toUpperCase();
+            const avatar = u.avatar_url
+                ? `<img class="popover-user-avatar" src="${escapeHtml(u.avatar_url)}" alt="">`
+                : `<span class="popover-user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            const visLabels = { public_all: '리뷰 일괄 공개', per_review: '리뷰 개별 선택', private_all: '리뷰 일괄 비공개' };
+            const visText = visLabels[u.review_visibility_mode || 'per_review'] || visLabels.per_review;
+            headHtml = `
+                <div class="popover-user-head">
+                    ${avatar}
+                    <div class="popover-user-meta">
+                        <div class="popover-user-name">${escapeHtml(name)}</div>
+                        <div class="popover-user-sub">${escapeHtml(u.email)} · ${escapeHtml(visText)}</div>
+                    </div>
+                </div>
+            `;
+        } else {
+            headHtml = `
+                <div class="popover-user-head">
+                    <span class="popover-user-avatar guest" aria-hidden="true">${USER_SILHOUETTE_SVG}</span>
+                    <div class="popover-user-meta">
+                        <div class="popover-user-name">비로그인 게스트</div>
+                        <div class="popover-user-sub">로그인하면 취향·목록이 계정에 영구 저장됩니다</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        const footerHtml = u
+            ? `
+                <div class="popover-footer-actions">
+                    <button type="button" class="btn btn-primary" data-pop-action="open-account">계정 · 취향 설정</button>
+                    <button type="button" class="btn" data-pop-action="logout">로그아웃</button>
+                </div>
+            `
+            : `
+                <div class="popover-footer-actions">
+                    <button type="button" class="btn btn-primary" data-pop-action="open-auth">로그인 / 회원가입</button>
+                </div>
+            `;
+
+        els.accountSummaryPopover.innerHTML = `
+            ${headHtml}
+            <div class="popover-section">
+                <div class="popover-sec-header">
+                    <span class="popover-sec-title">적용 중인 추천 취향</span>
+                    <button type="button" class="popover-link-btn" data-pop-action="open-prefs">취향 변경</button>
+                </div>
+                <div class="popover-taste-pills">${buildTastePillsSummaryHtml()}</div>
+            </div>
+            <div class="popover-section">
+                <div class="popover-sec-header">
+                    <span class="popover-sec-title">보고 싶은 영화 <span class="badge-count">${wishCount}</span></span>
+                    <button type="button" class="popover-link-btn" data-pop-action="open-wishlist">전체 보기</button>
+                </div>
+                ${renderMiniMovieRowsHtml(state.summaryWishItems, 'wish')}
+            </div>
+            <div class="popover-section">
+                <div class="popover-sec-header">
+                    <span class="popover-sec-title">시청 완료 · 내 별점 <span class="badge-count">${watchedCount}</span></span>
+                    <button type="button" class="popover-link-btn" data-pop-action="open-watched">전체 보기</button>
+                </div>
+                ${renderMiniMovieRowsHtml(state.summaryWatchedItems, 'watched')}
+            </div>
+            ${footerHtml}
+        `;
+    }
+
+    async function refreshAccountSummaryData() {
+        state.summaryLoading = true;
+        renderAccountSummaryPopover();
+        try {
+            const [wishData, watchedData] = await Promise.all([
+                apiFetch('/api/wishlist'),
+                apiFetch('/api/watched'),
+            ]);
+            state.summaryWishItems = wishData?.items || [];
+            state.summaryWatchedItems = watchedData?.items || [];
+            if (els.wishlistCountBadge) els.wishlistCountBadge.textContent = state.summaryWishItems.length;
+            if (els.watchedCountBadge) els.watchedCountBadge.textContent = state.summaryWatchedItems.length;
+        } catch (err) {
+            // 오프라인 시 기존 캐시 유지
+        } finally {
+            state.summaryLoading = false;
+            if (state.summaryPopoverOpen) {
+                renderAccountSummaryPopover();
+            }
+        }
+    }
+
+    function openAccountSummaryPopover() {
+        if (!els.accountSummaryPopover) return;
+        state.summaryPopoverOpen = true;
+        els.accountSummaryPopover.classList.add('open');
+        const toggleBtn = document.getElementById('accountSummaryToggleBtn');
+        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+        refreshAccountSummaryData();
+    }
+
+    function closeAccountSummaryPopover() {
+        if (!els.accountSummaryPopover) return;
+        state.summaryPopoverOpen = false;
+        els.accountSummaryPopover.classList.remove('open');
+        const toggleBtn = document.getElementById('accountSummaryToggleBtn');
+        if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function toggleAccountSummaryPopover() {
+        if (state.summaryPopoverOpen) {
+            closeAccountSummaryPopover();
+        } else {
+            openAccountSummaryPopover();
         }
     }
 
@@ -489,6 +699,9 @@
         if (els.accountModal) {
             els.accountModal.classList.remove('open');
         }
+        state.summaryWishItems = [];
+        state.summaryWatchedItems = [];
+        closeAccountSummaryPopover();
         renderAuthHeader();
         await loadPreferences();
         await refreshCurrentMainView();
@@ -2446,11 +2659,51 @@
         }
     });
 
-    // 계정 관리 모달 이벤트
+    // 계정 관리 모달 및 우측 상단 계정 요약 팝업 이벤트
     els.closeAccountModalBtn.addEventListener('click', () => els.accountModal.classList.remove('open'));
     if (els.accountLogoutBtn) {
         els.accountLogoutBtn.addEventListener('click', handleLogout);
     }
+
+    if (els.accountSummaryPopover) {
+        els.accountSummaryPopover.addEventListener('click', (e) => {
+            const movieBtn = e.target.closest('[data-pop-movie-id]');
+            if (movieBtn) {
+                const mid = Number(movieBtn.dataset.popMovieId);
+                closeAccountSummaryPopover();
+                if (mid) openMovieDetailModal(mid);
+                return;
+            }
+            const actionBtn = e.target.closest('[data-pop-action]');
+            if (!actionBtn) return;
+            const act = actionBtn.dataset.popAction;
+            closeAccountSummaryPopover();
+            if (act === 'open-account') {
+                openAccountModal();
+            } else if (act === 'open-prefs') {
+                if (state.currentUser) {
+                    openAccountModal({ scrollToPrefs: true });
+                } else {
+                    state.pendingOpenPrefAfterLogin = true;
+                    openAuthModal();
+                }
+            } else if (act === 'open-wishlist') {
+                openWishlistModal();
+            } else if (act === 'open-watched') {
+                openWatchedModal('list');
+            } else if (act === 'open-auth') {
+                openAuthModal();
+            } else if (act === 'logout') {
+                handleLogout();
+            }
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        if (state.summaryPopoverOpen && els.authActionArea && !els.authActionArea.contains(e.target)) {
+            closeAccountSummaryPopover();
+        }
+    });
 
     els.accountVisibilityChips.addEventListener('click', async (e) => {
         const chip = e.target.closest('.chip');
@@ -2753,6 +3006,7 @@
     });
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
+            closeAccountSummaryPopover();
             closeVideoModal();
             [els.watchedModal, els.wishlistModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => m.classList.remove('open'));
         }

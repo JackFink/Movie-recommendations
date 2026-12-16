@@ -724,8 +724,16 @@ def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
     assert "if (els.serverToggleBtn)" in js
     assert "if (els.bannerOpenPrefBtn)" in js
 
+    # 5) 계정 아이콘 클릭 시 열리는 흰색(#ffffff) 요약 팝업창 확인
+    assert 'id="accountSummaryPopover"' in html
+    popover_idx = css.index(".account-summary-popover {")
+    popover_block = css[popover_idx : popover_idx + 420]
+    assert "background: #ffffff !important;" in popover_block
+    assert "toggleAccountSummaryPopover" in js
+    assert "renderAccountSummaryPopover" in js
 
-def test_light_mode_typography_transparent_modals_and_zoom_hover(client):
+
+def test_light_mode_typography_white_popups_and_zoom_hover(client):
     css = client.get("/styles.css").data.decode("utf-8")
     js = client.get("/app.js").data.decode("utf-8")
 
@@ -734,10 +742,10 @@ def test_light_mode_typography_transparent_modals_and_zoom_hover(client):
     assert "--text-secondary: #334155;" in css
     assert "theme: 'outline'" in js
 
-    # 2) 모달 박스 테두리 유지 + 배경 투명 확인
+    # 2) 모달 및 모든 팝업창 테두리 유지 + 바탕색 흰색(#ffffff) 적용(범위 A) 확인
     modal_idx = css.index(".modal-card {")
     modal_block = css[modal_idx : modal_idx + 350]
-    assert "background: transparent !important;" in modal_block
+    assert "background: #ffffff !important;" in modal_block
     assert "border: 1.5px solid var(--border-strong);" in modal_block
 
     # 3) 위로 올라가는 호버 효과(translateY) 완전 제거 및 부드러운 GPU 합성 scale Zoom 확인
