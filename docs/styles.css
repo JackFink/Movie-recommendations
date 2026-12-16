@@ -714,148 +714,137 @@ a:focus-visible {
     transform: scale(1.08);
 }
 
-/* [슬라이드 1] 상영관 개봉예정작 1장 단독 노출 롤링 슬라이드 */
-.upcoming-heading-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-}
-
-.upcoming-title-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 13px;
-    border-radius: 999px;
-    border: 1px solid var(--accent-amber);
-    background: rgba(217, 119, 6, 0.12);
-    color: #b45309;
-    font-weight: 700;
-    font-size: 0.88rem;
+/* [슬라이드 1] 상영관 개봉예정작 가득 찬 전면 와이드 이미지 롤링 슬라이드 (방식 A + 제목/개봉일 오버레이) */
+.upcoming-hero-slider {
+    position: relative;
+    width: 100%;
+    padding: 0;
+    margin-bottom: 24px;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+    background: #0f172a;
 }
 
 .single-slider-viewport {
     position: relative;
     width: 100%;
+    height: 430px;
     overflow: hidden;
-    border-radius: var(--radius-md);
 }
 
 .single-slider-track {
     display: flex;
     width: 100%;
+    height: 100%;
     transform: translate3d(0, 0, 0);
     will-change: transform;
-    transition: transform 480ms var(--ease-smooth-zoom);
+    transition: transform 520ms var(--ease-smooth-zoom);
 }
 
 .single-upcoming-slide {
     flex: 0 0 100%;
     width: 100%;
-    padding: 8px 60px;
-    display: flex;
-    justify-content: center;
+    height: 100%;
+    padding: 0;
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+    background: #0f172a;
 }
 
-.single-upcoming-card {
+.hero-slide-img {
     width: 100%;
-    max-width: 880px;
-    display: grid;
-    grid-template-columns: 196px 1fr;
-    gap: 20px;
-    padding: 14px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg);
-    background: var(--bg-surface);
-    align-items: stretch;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 25%;
+    display: block;
     transform: scale(1);
     transform-origin: center center;
     will-change: transform;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
-    transition: transform var(--dur-card-zoom) var(--ease-smooth-zoom), border-color 320ms ease, box-shadow var(--dur-card-zoom) var(--ease-smooth-zoom);
+    transition: transform var(--dur-poster-zoom) var(--ease-smooth-zoom);
 }
 
-.single-upcoming-card:hover {
-    border-color: var(--border-strong);
-    transform: scale(1.015);
-    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.1);
+.single-upcoming-slide:hover .hero-slide-img {
+    transform: scale(1.035);
 }
 
-.single-upcoming-card:hover .poster-wrap img {
-    transform: scale(1.05);
+.hero-slide-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.95rem;
+    background: linear-gradient(135deg, #0f172a, #1e293b);
 }
 
-.single-upcoming-info {
+.hero-slide-overlay {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 56px 32px 24px;
+    background: linear-gradient(180deg, rgba(9, 12, 20, 0) 0%, rgba(9, 12, 20, 0.55) 48%, rgba(9, 12, 20, 0.88) 100%);
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    min-width: 0;
+    gap: 5px;
+    pointer-events: none;
+    z-index: 4;
 }
 
-.single-upcoming-topmeta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 7px;
-}
-
-.single-upcoming-title {
-    font-size: 1.28rem;
+.hero-overlay-date {
+    font-size: 0.88rem;
     font-weight: 700;
-    color: var(--text-primary);
-    line-height: 1.32;
+    color: #fcd34d;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+    letter-spacing: 0.01em;
+}
+
+.hero-overlay-title {
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.25;
     margin: 0;
+    max-width: calc(100% - 140px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
 }
 
-.single-upcoming-actions {
-    margin-top: auto;
-    padding-top: 10px;
-    border-top: 1px solid var(--border-subtle);
+.hero-overlay-dots {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    z-index: 7;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-}
-
-.single-slider-footer {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 12px;
-    padding-top: 2px;
-}
-
-.single-slider-dots {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    justify-content: flex-end;
     align-items: center;
     gap: 6px;
 }
 
 .single-slider-dot {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
     padding: 0;
     border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: rgba(15, 23, 42, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    background: rgba(255, 255, 255, 0.28);
     cursor: pointer;
     transition: width 220ms ease, background-color 220ms ease, border-color 220ms ease;
 }
 
 .single-slider-dot.active {
     width: 24px;
-    background: var(--accent-amber);
-    border-color: var(--accent-amber);
-}
-
-.single-slider-counter {
-    font-size: 0.78rem;
-    font-weight: 700;
-    color: var(--text-secondary);
+    background: #fbbf24;
+    border-color: #fbbf24;
 }
 
 .slider-subbar {
@@ -2737,18 +2726,21 @@ select.field-control option {
         font-size: 1.35rem;
     }
 
-    .single-upcoming-slide {
-        padding: 6px 48px;
+    .single-slider-viewport {
+        height: 260px;
     }
 
-    .single-upcoming-card {
-        grid-template-columns: 1fr;
-        max-width: 320px;
+    .hero-slide-overlay {
+        padding: 36px 18px 28px;
     }
 
-    .single-upcoming-card .poster-wrap {
-        max-width: 190px;
-        margin: 0 auto;
-        width: 100%;
+    .hero-overlay-title {
+        font-size: 1.18rem;
+        max-width: 100%;
+    }
+
+    .hero-overlay-dots {
+        right: 16px;
+        bottom: 10px;
     }
 }

@@ -206,9 +206,11 @@ def _enrich_movie(movie, genre_map, ott_map=None, kr_map=None, include_ost=True,
     mid = movie["id"]
     movie["genre_names"] = [genre_map.get(gid, "기타") for gid in movie.get("genre_ids", [])]
 
-    # 로컬 디스크 캐시 포스터 경로 부여
+    # 로컬 디스크 캐시 포스터 및 고해상도 와이드 스틸(backdrop) 경로 부여
     movie["poster_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w500")
+    movie["poster_large_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w780")
     movie["poster_small_cache_url"] = media_store.build_poster_cache_url(movie.get("poster_path"), "w200")
+    movie["backdrop_cache_url"] = media_store.build_poster_cache_url(movie.get("backdrop_path"), "w1280")
 
     # 한국 상영관 개봉일·D-Day·관람등급 부여
     _attach_theatrical_fields(movie, (kr_map or {}).get(mid), today_dt=today_dt)

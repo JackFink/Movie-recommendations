@@ -1250,9 +1250,11 @@
             state.genres.forEach((g) => { state.genreMap[g.id] = g.name; });
 
             const current = els.genreSelect.value;
-            const upCurrent = els.upcomingGenreSelect.value;
+            const upCurrent = els.upcomingGenreSelect ? els.upcomingGenreSelect.value : 'all';
             els.genreSelect.innerHTML = '<option value="all">내 취향 설정 기준 (전체)</option>';
-            els.upcomingGenreSelect.innerHTML = '<option value="all">전체 장르 개봉예정작</option>';
+            if (els.upcomingGenreSelect) {
+                els.upcomingGenreSelect.innerHTML = '<option value="all">전체 장르 개봉예정작</option>';
+            }
 
             state.genres.forEach((g) => {
                 const opt1 = document.createElement('option');
@@ -1260,13 +1262,15 @@
                 opt1.textContent = g.name;
                 els.genreSelect.appendChild(opt1);
 
-                const opt2 = document.createElement('option');
-                opt2.value = g.id;
-                opt2.textContent = g.name;
-                els.upcomingGenreSelect.appendChild(opt2);
+                if (els.upcomingGenreSelect) {
+                    const opt2 = document.createElement('option');
+                    opt2.value = g.id;
+                    opt2.textContent = g.name;
+                    els.upcomingGenreSelect.appendChild(opt2);
+                }
             });
             if (current) els.genreSelect.value = current;
-            if (upCurrent) els.upcomingGenreSelect.value = upCurrent;
+            if (els.upcomingGenreSelect && upCurrent) els.upcomingGenreSelect.value = upCurrent;
             renderTasteSummaryBanner();
         } catch (err) {
             state.genres = [];
@@ -1569,88 +1573,43 @@
         }).join('');
     }
 
+    function buildUpcomingHeroImageHtml(movie) {
+        if (movie.backdrop_path) {
+            const fb = `https://image.tmdb.org/t/p/w1280${movie.backdrop_path}`;
+            return `<img class="hero-slide-img" ${mediaImgAttrs(movie.backdrop_cache_url, fb)} alt="${escapeHtml(movie.title)}" loading="lazy">`;
+        }
+        if (movie.poster_path) {
+            const fb = `https://image.tmdb.org/t/p/w780${movie.poster_path}`;
+            return `<img class="hero-slide-img" ${mediaImgAttrs(movie.poster_large_cache_url || movie.poster_cache_url, fb)} alt="${escapeHtml(movie.title)}" loading="lazy">`;
+        }
+        return `<div class="hero-slide-fallback">${escapeHtml(movie.title)}</div>`;
+    }
+
     function renderUpcomingSingleSlides(movies) {
         if (!els.upcomingSingleTrack) return;
         if (!movies || movies.length === 0) {
             els.upcomingSingleTrack.style.transform = 'translate3d(0, 0, 0)';
-            els.upcomingSingleTrack.innerHTML = `<div class="slider-empty-state">조건에 해당하는 상영관 개봉예정작이 없습니다.</div>`;
+            els.upcomingSingleTrack.innerHTML = `<div class="slider-empty-state" style="color:#ffffff;">표시할 상영관 개봉예정작이 없습니다.</div>`;
             if (els.upcomingDotsWrap) els.upcomingDotsWrap.innerHTML = '';
             if (els.upcomingIndexCounter) els.upcomingIndexCounter.textContent = '0 / 0';
             return;
         }
 
         els.upcomingSingleTrack.innerHTML = movies.map((movie, idx) => {
-            const rating = movie.vote_average && Number(movie.vote_average) > 0
-                ? Number(movie.vote_average).toFixed(1)
-                : '개봉전';
-            const relDate = movie.kr_theatrical_date || movie.release_date || '개봉일 미상';
-            const genresHtml = (movie.genre_names || []).slice(0, 4)
-                .map((name) => `<span class="genre-tag">${escapeHtml(name)}</span>`)
-                .join('');
-            const reasonsHtml = (movie.match_reasons || []).slice(0, 3).map((r) => {
-                const isDday = r.includes('D-') || r.includes('D-Day') || r.includes('상영중');
-                return `<span class="match-chip ${isDday ? 'dday' : ''}">${escapeHtml(r)}</span>`;
-            }).join('');
-            const myRatingBadgeHtml = movie.user_rating
-                ? `<span class="my-rating-badge">내 ★ ${Number(movie.user_rating).toFixed(1)}</span>`
-                : '';
-
-            const certHtml = movie.certification_label
-                ? `<span class="cert-pill">${escapeHtml(movie.certification_label)}</span>`
-                : '';
-            const releaseTypeLabel = movie.kr_release_note || movie.kr_release_type_label || '상영관 개봉';
-
-            const wishSaved = Boolean(movie.is_wishlisted);
-            const isWatched = Boolean(movie.is_watched);
-            const trailerBtnHtml = movie.youtube_id
-                ? `<button type="button" class="btn btn-primary js-play-video" data-vid="${escapeHtml(movie.youtube_id)}" data-title="${escapeHtml(movie.youtube_title || (movie.title + ' 공식 예고편'))}">▶ 공식 예고편</button>`
-                : '';
-            const bookingBtnHtml = movie.theater_booking_url
-                ? `<a class="btn" href="${escapeHtml(movie.theater_booking_url)}" target="_blank" rel="noopener noreferrer">상영시간표 · 예매 ↗</a>`
-                : '';
+            const relDate = movie.kr_theatrical_date || movie.release_date || '개봉일 미정';
+            const dateLine = movie.d_day_label
+                ? `${relDate} 개봉 · ${movie.d_day_label}`
+                : `개봉예정일 ${relDate}`;
 
             return `
-                <div class="single-upcoming-slide" role="group" aria-roledescription="slide" aria-label="${idx + 1} / ${movies.length}">
-                    <article class="single-upcoming-card" data-movie-id="${movie.id}">
-                        <div class="poster-wrap js-open-detail" data-id="${movie.id}" title="${escapeHtml(movie.title)} 상세 정보 및 별점 보기">
-                            ${buildPosterHtml(movie)}
-                            <span class="rank-badge">#${idx + 1}</span>
-                            <span class="rating-badge" aria-label="평점 ${rating}">★ ${rating}</span>
-                            ${myRatingBadgeHtml}
-                            ${reasonsHtml ? `<div class="match-badges">${reasonsHtml}</div>` : ''}
-                        </div>
-                        <div class="single-upcoming-info">
-                            <div class="single-upcoming-topmeta">
-                                <span class="theatrical-date">개봉예정일: ${escapeHtml(relDate)}</span>
-                                ${certHtml}
-                                <span class="cert-pill">${escapeHtml(releaseTypeLabel)}</span>
-                                ${genresHtml}
-                            </div>
-                            <h3 class="single-upcoming-title js-open-detail" data-id="${movie.id}">${escapeHtml(movie.title)}</h3>
-                            <p class="movie-overview js-open-detail" data-id="${movie.id}" title="클릭하여 줄거리 전문·감독·출연진 보기">${escapeHtml(movie.overview || '상세 줄거리 정보가 아직 등록되지 않은 개봉예정작입니다.')}</p>
-                            <div class="single-upcoming-actions">
-                                ${trailerBtnHtml}
-                                ${bookingBtnHtml}
-                                <button type="button" class="btn-card-action wishlist ${wishSaved ? 'saved' : ''} js-toggle-wishlist"
-                                    data-id="${movie.id}"
-                                    data-saved="${wishSaved ? '1' : '0'}"
-                                    data-title="${escapeHtml(movie.title)}"
-                                    data-poster="${escapeHtml(movie.poster_path || '')}"
-                                    data-release="${escapeHtml(relDate)}"
-                                    data-rating="${movie.vote_average || 0}">
-                                    ${wishSaved ? '담김 (보고싶은)' : '보고 싶은 영화'}
-                                </button>
-                                <button type="button" class="btn-card-action watched ${isWatched ? 'done' : ''} js-mark-watched"
-                                    data-id="${movie.id}"
-                                    data-watched="${isWatched ? '1' : '0'}"
-                                    data-title="${escapeHtml(movie.title)}"
-                                    data-poster="${escapeHtml(movie.poster_path || '')}">
-                                    ${isWatched ? '시청 완료됨' : '시청 완료'}
-                                </button>
-                                <button type="button" class="btn js-open-detail" data-id="${movie.id}">상세 · 출연진</button>
-                            </div>
-                        </div>
-                    </article>
+                <div class="single-upcoming-slide js-open-detail" data-id="${movie.id}"
+                    role="group" aria-roledescription="slide" aria-label="${idx + 1} / ${movies.length}: ${escapeHtml(movie.title)}"
+                    title="${escapeHtml(movie.title)} 상세 정보 보기">
+                    ${buildUpcomingHeroImageHtml(movie)}
+                    <div class="hero-slide-overlay">
+                        <span class="hero-overlay-date">${escapeHtml(dateLine)}</span>
+                        <h3 class="hero-overlay-title">${escapeHtml(movie.title)}</h3>
+                    </div>
                 </div>
             `;
         }).join('');
@@ -1671,9 +1630,10 @@
             els.upcomingSummaryText.textContent = '대한민국 상영관 개봉예정작 및 극장 개봉일정을 불러오는 중...';
         }
         const exclCheck = els.upcomingExcludeWatchedCheck || els.ottExcludeWatchedCheck;
+        const genreVal = els.upcomingGenreSelect ? (els.upcomingGenreSelect.value || 'all') : 'all';
         const params = new URLSearchParams({
             sort: state.upcomingSort,
-            genre_id: els.upcomingGenreSelect.value || 'all',
+            genre_id: genreVal,
             exclude_watched: exclCheck && exclCheck.checked ? 'true' : 'false',
             include_ost: 'false',
             limit: '14',
@@ -2789,21 +2749,27 @@
         }, { passive: true });
     }
 
-    els.upSortDateBtn.addEventListener('click', () => {
-        state.upcomingSort = 'date';
-        els.upSortDateBtn.classList.add('active');
-        els.upSortPopBtn.classList.remove('active');
-        loadUpcomingMovies();
-    });
+    if (els.upSortDateBtn) {
+        els.upSortDateBtn.addEventListener('click', () => {
+            state.upcomingSort = 'date';
+            els.upSortDateBtn.classList.add('active');
+            if (els.upSortPopBtn) els.upSortPopBtn.classList.remove('active');
+            loadUpcomingMovies();
+        });
+    }
 
-    els.upSortPopBtn.addEventListener('click', () => {
-        state.upcomingSort = 'popularity';
-        els.upSortPopBtn.classList.add('active');
-        els.upSortDateBtn.classList.remove('active');
-        loadUpcomingMovies();
-    });
+    if (els.upSortPopBtn) {
+        els.upSortPopBtn.addEventListener('click', () => {
+            state.upcomingSort = 'popularity';
+            els.upSortPopBtn.classList.add('active');
+            if (els.upSortDateBtn) els.upSortDateBtn.classList.remove('active');
+            loadUpcomingMovies();
+        });
+    }
 
-    els.upcomingGenreSelect.addEventListener('change', () => loadUpcomingMovies());
+    if (els.upcomingGenreSelect) {
+        els.upcomingGenreSelect.addEventListener('change', () => loadUpcomingMovies());
+    }
 
     els.ottExcludeWatchedCheck.addEventListener('change', () => {
         refreshMainSlider();

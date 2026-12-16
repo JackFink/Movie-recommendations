@@ -784,15 +784,24 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     assert ott_sec_idx < ott_prev_idx < ott_track_idx < ott_next_idx < rec_wrap_idx < movie_grid_idx
     assert "slider-arrows-pair" not in html
 
-    # 2) 양옆 중앙 오버레이 화살표 및 1장 단독 노출(flex: 0 0 100%) + OTT 가로 레일 스냅 CSS 확인
+    # 2) 양옆 중앙 오버레이 화살표 및 전면 가득 찬 이미지(object-fit: cover, padding: 0) + 제목/개봉일 오버레이 확인
     assert ".slider-overlay-arrow {" in css
+    assert ".upcoming-hero-slider {" in css
+    assert ".hero-slide-img {" in css
+    assert "object-fit: cover;" in css
+    assert ".hero-slide-overlay {" in css
+    assert ".hero-overlay-title {" in css
+    assert ".hero-overlay-date {" in css
     assert ".single-upcoming-slide {" in css
     assert "flex: 0 0 100%;" in css
     assert ".main-slider-track {" in css
     assert "scroll-snap-type: x mandatory;" in css
 
-    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·1장 단위 translate3d 롤링·호버 일시정지 확인
+    # 3) 두 슬라이드 각각 2초(2000ms) 오토플레이·와이드 이미지(w1280) 오버레이 렌더링·1장 단위 translate3d 롤링 확인
     assert "const SLIDER_AUTOPLAY_MS = 2000;" in js
+    assert "buildUpcomingHeroImageHtml" in js
+    assert "hero-overlay-title" in js
+    assert "hero-overlay-date" in js
     assert "renderUpcomingSingleSlides" in js
     assert "stepUpcomingSlide" in js
     assert "restartUpcomingAutoplayTimer" in js

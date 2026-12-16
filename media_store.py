@@ -13,7 +13,7 @@ MEDIA_CACHE_DIR = os.getenv("MEDIA_CACHE_DIR", os.path.join(BASE_DIR, "media_fil
 
 SAFE_IMAGE_NAME_RE = re.compile(r"^[A-Za-z0-9_\-]+\.(jpg|jpeg|png|webp)$", re.IGNORECASE)
 SAFE_YT_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{6,20}$")
-VALID_POSTER_SIZES = ("w500", "w200")
+VALID_POSTER_SIZES = ("w500", "w200", "w780", "w1280")
 DOWNLOAD_TIMEOUT = 10
 
 

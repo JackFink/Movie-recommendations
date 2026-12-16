@@ -10,9 +10,9 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=14">
+    <link rel="stylesheet" href="./styles.css?v=15">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=14" defer></script>
+    <script src="./app.js?v=15" defer></script>
 </head>
 
 <body>
@@ -84,51 +84,16 @@
             <div id="cacheMetricsGrid" class="cache-metrics-grid"></div>
         </section>
 
-        <!-- [슬라이드 1] 상영관 개봉예정작 전용 1장 단독 노출 롤링 슬라이드 (방식 1 · 2초 오토플레이 · 양옆 중앙 오버레이 화살표) -->
-        <section id="upcomingSingleSliderSection" class="main-slider-section upcoming-single-section"
-            aria-roledescription="carousel" aria-label="상영관 개봉예정작 1장 단독 롤링 슬라이드">
-            <div class="slider-header-row">
-                <div class="upcoming-heading-group">
-                    <span class="upcoming-title-badge">상영관 개봉예정작</span>
-                    <span id="upcomingSummaryText" class="slider-summary-text">대한민국 상영관 개봉예정작을 불러오는 중...</span>
-                </div>
-
-                <div class="slider-controls-group">
-                    <div id="upcomingControlsBar" class="upcoming-bar open" aria-label="상영관 개봉예정작 정렬 및 장르 필터">
-                        <div class="upcoming-sort-group" role="group" aria-label="개봉예정작 정렬 방식">
-                            <button type="button" id="upSortDateBtn" class="chip active">개봉일 임박순 (D-Day)</button>
-                            <button type="button" id="upSortPopBtn" class="chip">기대작 인기도순</button>
-                        </div>
-                        <div style="min-width:175px;">
-                            <select id="upcomingGenreSelect" class="field-control slider-genre-select" aria-label="개봉예정작 장르 선택">
-                                <option value="all">전체 장르 개봉예정작</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <label class="ost-toggle">
-                        <input type="checkbox" id="upcomingExcludeWatchedCheck" checked>
-                        <span>시청 완료 제외</span>
-                    </label>
-
-                    <button type="button" id="upcomingAutoplayBtn" class="slider-ctrl-btn active" aria-pressed="true"
-                        title="개봉예정작 2초 자동 롤링 일시정지 / 재생">
-                        <span id="upcomingAutoplayLabel">⏸ 2초 자동</span>
-                    </button>
-                </div>
-            </div>
-
+        <!-- [슬라이드 1] 상영관 개봉예정작 전면 풀 이미지 롤링 슬라이드 (방식 A · 제목/개봉일 이미지 오버레이 · 2초 오토플레이) -->
+        <section id="upcomingSingleSliderSection" class="upcoming-hero-slider"
+            aria-roledescription="carousel" aria-label="상영관 개봉예정작 전면 이미지 슬라이드">
             <div id="upcomingSingleViewport" class="single-slider-viewport">
-                <button type="button" id="upcomingPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 개봉예정작 포스터">‹</button>
+                <button type="button" id="upcomingPrevBtn" class="slider-overlay-arrow prev" aria-label="이전 개봉예정작">‹</button>
                 <div id="upcomingSingleTrack" class="single-slider-track" aria-live="off">
-                    <div class="slider-empty-state">개봉예정작 슬라이드를 불러오는 중입니다...</div>
+                    <div class="slider-empty-state" style="color:#ffffff;">상영관 개봉예정작 이미지를 불러오는 중입니다...</div>
                 </div>
-                <button type="button" id="upcomingNextBtn" class="slider-overlay-arrow next" aria-label="다음 개봉예정작 포스터">›</button>
-            </div>
-
-            <div class="single-slider-footer">
-                <div id="upcomingDotsWrap" class="single-slider-dots" role="tablist" aria-label="개봉예정작 슬라이드 위치"></div>
-                <span id="upcomingIndexCounter" class="single-slider-counter">0 / 0</span>
+                <button type="button" id="upcomingNextBtn" class="slider-overlay-arrow next" aria-label="다음 개봉예정작">›</button>
+                <div id="upcomingDotsWrap" class="hero-overlay-dots" role="tablist" aria-label="개봉예정작 슬라이드 위치"></div>
             </div>
         </section>
 
