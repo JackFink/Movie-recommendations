@@ -2993,7 +2993,7 @@
         }
     }
 
-    async function activateAlbumTrackPlayback(trackKey, modeOverride = null) {
+    async function activateAlbumTrackPlayback(trackKey, modeOverride = null, autoScrollTrack = false) {
         const tracks = state.activeAlbumTracks || [];
         if (tracks.length === 0) return;
 
@@ -3019,7 +3019,7 @@
                     const n = (rowTrack && rowTrack.track_number) || (i + 1);
                     numEl.textContent = isCur ? '▶' : String(n);
                 }
-                if (isCur && row.scrollIntoView) {
+                if (isCur && autoScrollTrack && row.scrollIntoView) {
                     row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
                 }
             });
@@ -3103,7 +3103,7 @@
         if (tracks.length === 0) return;
         const curIdx = tracks.findIndex((t) => t.track_key === state.activeAlbumTrackKey);
         const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + tracks.length) % tracks.length;
-        activateAlbumTrackPlayback(tracks[nextIdx].track_key);
+        activateAlbumTrackPlayback(tracks[nextIdx].track_key, null, true);
     }
 
     async function openMusicAlbumModal(trackKey, fallbackYtId = '', fallbackLabel = '') {
@@ -3130,7 +3130,8 @@
                 updateMusicCatalogStatsUI(data.catalog_stats);
             }
             renderMusicAlbumModalContent();
-            await activateAlbumTrackPlayback(state.activeAlbumTrackKey);
+            els.musicAlbumModal.scrollTop = 0;
+            await activateAlbumTrackPlayback(state.activeAlbumTrackKey, null, false);
             checkHealth();
         } catch (err) {
             if (fallbackYtId) {

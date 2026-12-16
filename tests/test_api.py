@@ -1165,8 +1165,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=23" in index_html
-    assert "./app.js?v=23" in index_html
+    assert "./styles.css?v=24" in index_html
+    assert "./app.js?v=24" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1186,8 +1186,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=23" in music_html
-        assert "./app.js?v=23" in music_html
+        assert "./styles.css?v=24" in music_html
+        assert "./app.js?v=24" in music_html
         assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
         assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
@@ -1218,6 +1218,16 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert ".domain-tab-nav {" in css
     assert ".domain-tab-link.active {" in css
     assert ".album-track-item.playing {" in css
+    # 방식 B 흰색 세부 모달 유지 + 배치 2 상하 1단 전체 곡 목록 펼침(이중 스크롤 max-height 38vh 제거) 검증
+    alb_card_idx = css.index(".modal-card.album-modal-card {")
+    alb_card_block = css[alb_card_idx : alb_card_idx + 240]
+    assert "max-height: none;" in alb_card_block
+    assert "overflow: visible;" in alb_card_block
+    trk_list_idx = css.index(".album-tracklist {")
+    trk_list_block = css[trk_list_idx : trk_list_idx + 200]
+    assert "max-height: none;" in trk_list_block
+    assert "overflow: visible;" in trk_list_block
+    assert "max-height: 38vh;" not in css
     assert "syncDomainNavLinks" in js
     assert "openMusicAlbumModal" in js
     assert "activateAlbumTrackPlayback" in js

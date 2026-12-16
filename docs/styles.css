@@ -3025,17 +3025,28 @@ select.field-control option {
 }
 
 /* -------------------------
-   앨범 전체 수록곡 목록 및 통합 재생 모달 (Apple Music 앨범 뷰 참고)
+   앨범 전체 수록곡 목록 및 통합 재생 모달 (방식 B 흰색 세부 모달 · 배치 2 상하 1단 전체 펼침)
    ------------------------- */
-.album-modal-card {
+#musicAlbumModal {
+    overflow-y: auto;
+    align-items: flex-start;
+    padding: 28px 18px 48px;
+}
+
+.modal-card.album-modal-card {
     max-width: 920px;
     width: min(920px, 95vw);
+    max-height: none;
+    height: auto;
+    overflow: visible;
+    margin: 0 auto;
+    flex-shrink: 0;
 }
 
 .album-modal-body {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    display: block;
+    overflow: visible;
+    max-height: none;
 }
 
 .album-detail-hero {
@@ -3044,6 +3055,7 @@ select.field-control option {
     gap: 18px;
     align-items: center;
     padding-bottom: 14px;
+    margin-bottom: 16px;
     border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -3114,6 +3126,7 @@ select.field-control option {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     padding: 12px 14px;
+    margin-bottom: 18px;
     background: rgba(15, 23, 42, 0.02);
     display: flex;
     flex-direction: column;
@@ -3204,15 +3217,16 @@ select.field-control option {
     font-weight: 700;
     color: var(--text-secondary);
     padding: 0 6px;
+    margin-bottom: 8px;
 }
 
 .album-tracklist {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: 38vh;
-    overflow-y: auto;
-    padding-right: 4px;
+    gap: 6px;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
 }
 
 .album-track-item {
@@ -3289,7 +3303,8 @@ select.field-control option {
 .album-copyright-foot {
     font-size: 0.74rem;
     color: var(--text-muted);
-    padding-top: 6px;
+    margin-top: 14px;
+    padding-top: 8px;
     border-top: 1px solid var(--border-subtle);
 }
 
