@@ -637,6 +637,22 @@ def get_movie_full_details(movie_id, language="ko-KR"):
         for c in (data.get("production_countries") or [])
         if c.get("name")
     ]
+    companies = []
+    seen_comp = set()
+    for pc in (data.get("production_companies") or []):
+        cid = pc.get("id")
+        cname = (pc.get("name") or "").strip()
+        if cid and cname and cid not in seen_comp:
+            seen_comp.add(cid)
+            companies.append(
+                {
+                    "id": int(cid),
+                    "name": cname,
+                    "logo_path": pc.get("logo_path"),
+                    "origin_country": (pc.get("origin_country") or "").strip(),
+                }
+            )
+
     genre_ids = [int(g["id"]) for g in (data.get("genres") or []) if g.get("id")]
 
     movie_base = {
@@ -662,4 +678,119 @@ def get_movie_full_details(movie_id, language="ko-KR"):
         "directors": directors,
         "cast": cast_list,
         "countries": countries,
+        "companies": companies,
+    }
+
+
+def _sanitize_http_url(raw_url):
+    val = (raw_url or "").strip()
+    if val.startswith(("http://", "https://")):
+        return val
+    return ""
+
+
+def get_company_details(company_id):
+    """TMDB /3/company/{id}를 조회하여 제작사 공식 홈페이지(homepage)와 로고 정보를 반환합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return None
+
+    endpoint = f"{BASE_URL}/company/{int(company_id)}"
+    params = {"api_key": api_key}
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+        return {
+            "id": int(data.get("id") or company_id),
+            "name": (data.get("name") or "").strip(),
+            "logo_path": data.get("logo_path"),
+            "origin_country": (data.get("origin_country") or "").strip(),
+            "homepage": _sanitize_http_url(data.get("homepage")),
+        }
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.warning("제작사 상세 조회 오류 (company_id=%s, status=%s)", company_id, status)
+        return None
+
+
+def _normalize_credit_movie(item, role_text=""):
+    mid = item.get("id")
+    title = (item.get("title") or item.get("original_title") or "").strip()
+    if not mid or not title:
+        return None
+    genre_ids = [int(g) for g in (item.get("genre_ids") or []) if str(g).isdigit()]
+    return {
+        "id": int(mid),
+        "title": title,
+        "original_title": (item.get("original_title") or "").strip(),
+        "original_language": (item.get("original_language") or "").strip().lower(),
+        "overview": (item.get("overview") or "").strip(),
+        "poster_path": item.get("poster_path"),
+        "backdrop_path": item.get("backdrop_path"),
+        "release_date": (item.get("release_date") or "").strip()[:10],
+        "popularity": float(item.get("popularity") or 0.0),
+        "vote_average": float(item.get("vote_average") or 0.0),
+        "vote_count": int(item.get("vote_count") or 0),
+        "genre_ids": genre_ids,
+        "role": (role_text or "").strip(),
+    }
+
+
+def get_person_filmography(person_id, language="ko-KR"):
+    """단일 TMDB 호출(append_to_response=movie_credits)로 감독·배우 정보와 연출·출연 필모그래피를 수집합니다."""
+    api_key = get_tmdb_api_key()
+    if not api_key:
+        return None
+
+    endpoint = f"{BASE_URL}/person/{int(person_id)}"
+    params = {
+        "api_key": api_key,
+        "language": language,
+        "append_to_response": "movie_credits",
+    }
+    try:
+        db.record_api_metric("tmdb", hit=False)
+        response = requests.get(endpoint, params=params, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+    except requests.exceptions.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "network_error")
+        logger.warning("인물 필모그래피 조회 오류 (person_id=%s, status=%s)", person_id, status)
+        return None
+
+    credits = data.get("movie_credits") or {}
+
+    directed_map = {}
+    for crew in credits.get("crew") or []:
+        if crew.get("job") == "Director":
+            norm = _normalize_credit_movie(crew, role_text="감독")
+            if norm and norm["id"] not in directed_map:
+                directed_map[norm["id"]] = norm
+
+    acted_map = {}
+    for cast_item in credits.get("cast") or []:
+        char_name = (cast_item.get("character") or "").strip()
+        norm = _normalize_credit_movie(cast_item, role_text=char_name)
+        if not norm:
+            continue
+        mid = norm["id"]
+        if mid in acted_map:
+            existing_role = acted_map[mid]["role"]
+            if char_name and char_name not in existing_role:
+                acted_map[mid]["role"] = f"{existing_role} / {char_name}" if existing_role else char_name
+        else:
+            acted_map[mid] = norm
+
+    return {
+        "person_id": int(data.get("id") or person_id),
+        "name": (data.get("name") or f"인물 #{person_id}").strip(),
+        "known_for_department": (data.get("known_for_department") or "").strip(),
+        "profile_path": data.get("profile_path"),
+        "birthday": (data.get("birthday") or "").strip(),
+        "place_of_birth": (data.get("place_of_birth") or "").strip(),
+        "homepage": _sanitize_http_url(data.get("homepage")),
+        "directed": list(directed_map.values()),
+        "acted": list(acted_map.values()),
     }

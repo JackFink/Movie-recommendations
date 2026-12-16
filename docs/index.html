@@ -7,9 +7,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=5">
+    <link rel="stylesheet" href="./styles.css?v=6">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=5" defer></script>
+    <script src="./app.js?v=6" defer></script>
 </head>
 <body>
     <div class="page-shell">
@@ -480,11 +480,14 @@
         </div>
     </div>
 
-    <!-- 6. 영화 상세 정보 (줄거리 전문 · 감독 · 출연진 상위5+전체보기 · 0.5점 별점 · 한줄평) 모달 -->
+    <!-- 6. 영화 상세 정보 (줄거리 전문 · 감독 · 제작사 공식 페이지 · 출연진 · 0.5점 별점 · 한줄평) 모달 -->
     <div id="movieDetailModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
         <div class="modal-card detail-modal-card">
             <div class="modal-header">
-                <h2 id="detailModalTitle">영화 상세 정보</h2>
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    <button type="button" id="backToPersonBtn" class="btn-mini" style="display:none;flex-shrink:0;">← 필모그래피로</button>
+                    <h2 id="detailModalTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">영화 상세 정보</h2>
+                </div>
                 <button type="button" id="closeDetailModalBtn" class="btn">닫기</button>
             </div>
             <div id="detailModalBody" class="modal-body detail-modal-body">
@@ -493,7 +496,20 @@
         </div>
     </div>
 
-    <!-- 7. YouTube 인앱 재생 모달 -->
+    <!-- 7. 감독 · 출연 배우 필모그래피 조회 모달 -->
+    <div id="personFilmographyModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="personModalTitle">
+        <div class="modal-card detail-modal-card">
+            <div class="modal-header">
+                <h2 id="personModalTitle">감독 · 배우 필모그래피</h2>
+                <button type="button" id="closePersonModalBtn" class="btn">닫기</button>
+            </div>
+            <div id="personModalBody" class="modal-body detail-modal-body">
+                <p style="color:var(--text-secondary);">필모그래피를 불러오는 중...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 8. YouTube 인앱 재생 모달 -->
     <div id="videoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
         <div class="modal-card">
             <div class="modal-header">

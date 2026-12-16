@@ -84,6 +84,10 @@
         detailCastExpanded: false,
         draftRating: null,
         hoverRating: null,
+        activePersonData: null,
+        personActiveTab: 'acted',
+        personSort: 'popularity',
+        returnToPerson: null,
     };
 
     const els = {
@@ -223,6 +227,13 @@
         detailModalTitle: document.getElementById('detailModalTitle'),
         detailModalBody: document.getElementById('detailModalBody'),
         closeDetailModalBtn: document.getElementById('closeDetailModalBtn'),
+        backToPersonBtn: document.getElementById('backToPersonBtn'),
+
+        // 감독 · 배우 필모그래피 모달
+        personFilmographyModal: document.getElementById('personFilmographyModal'),
+        personModalTitle: document.getElementById('personModalTitle'),
+        personModalBody: document.getElementById('personModalBody'),
+        closePersonModalBtn: document.getElementById('closePersonModalBtn'),
     };
 
     els.apiBaseInput.value = state.apiBase;
@@ -1405,6 +1416,17 @@
             const avatar = (actor.profile_cache_url || actor.profile_fallback_url)
                 ? `<img class="cast-avatar" ${mediaImgAttrs(actor.profile_cache_url, actor.profile_fallback_url)} alt="${escapeHtml(actor.name)}" loading="lazy">`
                 : `<span class="cast-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            if (actor.id) {
+                return `
+                    <button type="button" class="cast-card clickable js-open-person" data-person-id="${actor.id}" data-role="actor" title="${escapeHtml(actor.name)} 출연 필모그래피 보기">
+                        ${avatar}
+                        <div class="cast-info">
+                            <div class="cast-name">${escapeHtml(actor.name)}</div>
+                            <div class="cast-role">${escapeHtml(actor.character || '출연')}</div>
+                        </div>
+                    </button>
+                `;
+            }
             return `
                 <div class="cast-card">
                     ${avatar}
@@ -1415,6 +1437,37 @@
                 </div>
             `;
         }).join('');
+    }
+
+    function buildProductionCompaniesHtml(companies) {
+        if (!companies || companies.length === 0) return '';
+        const chips = companies.map((c) => {
+            const logoImg = (c.logo_cache_url || c.logo_fallback_url)
+                ? `<span class="company-logo-plate"><img ${mediaImgAttrs(c.logo_cache_url, c.logo_fallback_url)} alt="" loading="lazy"></span>`
+                : '';
+            const tagLabel = c.has_official_homepage ? '공식 페이지 ↗' : '제작사 정보 ↗';
+            const tagCls = c.has_official_homepage ? 'official' : '';
+            const tip = c.has_official_homepage
+                ? `${c.name} 공식 홈페이지로 이동`
+                : `${c.name} (TMDB 공식 홈페이지 미등록 · TMDB 제작사 정보 페이지로 이동)`;
+            return `
+                <a class="company-link-chip"
+                   href="${escapeHtml(c.link_url)}"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   title="${escapeHtml(tip)}">
+                    ${logoImg}
+                    <span>${escapeHtml(c.name)}</span>
+                    <span class="company-link-tag ${tagCls}">${tagLabel}</span>
+                </a>
+            `;
+        }).join('');
+        return `
+            <div class="detail-companies-row">
+                <strong>제작사:</strong>
+                ${chips}
+            </div>
+        `;
     }
 
     function buildPublicReviewsHtml(pubData) {
@@ -1526,11 +1579,16 @@
                         const img = (d.profile_cache_url || d.profile_fallback_url)
                             ? `<img ${mediaImgAttrs(d.profile_cache_url, d.profile_fallback_url)} alt="">`
                             : '';
+                        if (d.id) {
+                            return `<button type="button" class="director-chip clickable js-open-person" data-person-id="${d.id}" data-role="director" title="${escapeHtml(d.name)} 연출 필모그래피 보기">${img}<span>${escapeHtml(d.name)}</span></button>`;
+                        }
                         return `<span class="director-chip">${img}${escapeHtml(d.name)}</span>`;
                     }).join('')}
                 </div>
             `
             : '';
+
+        const companiesHtml = buildProductionCompaniesHtml(m.production_companies || []);
 
         const trailerBtnHtml = m.youtube_id
             ? `<button type="button" class="btn btn-primary js-detail-play-trailer" data-vid="${escapeHtml(m.youtube_id)}" data-title="${escapeHtml(m.youtube_title || (m.title + ' 공식 예고편'))}">공식 예고편 재생</button>`
@@ -1595,6 +1653,7 @@
                     <div class="movie-submeta">${genresHtml}</div>
                     ${ottBadgesHtml ? `<div class="card-ott-row">${ottBadgesHtml}</div>` : ''}
                     ${directorHtml}
+                    ${companiesHtml}
                     <div class="detail-overview-full">${escapeHtml(m.overview_full || m.overview || '상세 줄거리 정보가 아직 등록되지 않았습니다.')}</div>
                     <div class="detail-actions-row">
                         ${trailerBtnHtml}
@@ -1606,7 +1665,7 @@
 
             <section class="detail-section" aria-label="출연 배우 정보">
                 <div class="detail-section-header">
-                    <h3>주요 출연 배우 ${hasMoreCast && !state.detailCastExpanded ? '(상위 5명)' : ''}</h3>
+                    <h3>주요 출연 배우 ${hasMoreCast && !state.detailCastExpanded ? '(상위 5명 · 클릭 시 필모그래피)' : '(클릭 시 필모그래피)'}</h3>
                     ${toggleCastBtnHtml}
                 </div>
                 <div id="detailCastGrid" class="cast-grid">
@@ -1798,12 +1857,14 @@
         }
     }
 
-    async function openMovieDetailModal(movieId) {
+    async function openMovieDetailModal(movieId, fromPerson = null) {
         if (!movieId) return;
+        state.returnToPerson = fromPerson;
+        els.backToPersonBtn.style.display = fromPerson ? 'inline-flex' : 'none';
         state.detailCastExpanded = false;
         state.hoverRating = null;
         els.detailModalTitle.textContent = '영화 상세 정보';
-        els.detailModalBody.innerHTML = '<p style="color:var(--text-secondary);padding:24px 0;text-align:center;">줄거리 전문·감독·출연진 정보를 불러오는 중...</p>';
+        els.detailModalBody.innerHTML = '<p style="color:var(--text-secondary);padding:24px 0;text-align:center;">줄거리 전문·감독·제작사·출연진 정보를 불러오는 중...</p>';
         els.movieDetailModal.classList.add('open');
 
         try {
@@ -1816,6 +1877,128 @@
             checkHealth();
         } catch (err) {
             els.detailModalBody.innerHTML = `<p style="color:#fda4af;padding:24px 0;text-align:center;">${escapeHtml(err.message || '영화 상세 정보를 불러오지 못했습니다.')}</p>`;
+        }
+    }
+
+    // -------------------------
+    // 감독 · 출연 배우 필모그래피 조회 모달
+    // -------------------------
+
+    function renderPersonFilmographyContent() {
+        const data = state.activePersonData;
+        if (!data || !data.person) return;
+
+        const p = data.person;
+        els.personModalTitle.textContent = `${p.name} 필모그래피`;
+
+        const initial = (p.name || '?').slice(0, 1);
+        const avatarHtml = (p.profile_cache_url || p.profile_fallback_url)
+            ? `<img class="person-avatar-lg" ${mediaImgAttrs(p.profile_cache_url, p.profile_fallback_url)} alt="${escapeHtml(p.name)}">`
+            : `<span class="person-avatar-lg" aria-hidden="true">${escapeHtml(initial)}</span>`;
+
+        const subFacts = [];
+        if (p.department_label) subFacts.push(`<span>분야: ${escapeHtml(p.department_label)}</span>`);
+        if (p.birthday) subFacts.push(`<span>출생: ${escapeHtml(p.birthday)}</span>`);
+        if (p.place_of_birth) subFacts.push(`<span>${escapeHtml(p.place_of_birth)}</span>`);
+
+        const officialHpHtml = p.homepage
+            ? `<a class="company-link-chip" href="${escapeHtml(p.homepage)}" target="_blank" rel="noopener noreferrer"><span>인물 공식 페이지</span><span class="company-link-tag official">이동 ↗</span></a>`
+            : '';
+
+        const dirList = data.directed || [];
+        const actList = data.acted || [];
+        const isDirTab = state.personActiveTab === 'directed';
+        const activeItems = isDirTab ? dirList : actList;
+
+        const rowsHtml = activeItems.length === 0
+            ? `<p style="color:var(--text-muted);text-align:center;padding:24px 0;">해당 분야에 등록된 영화가 없습니다.</p>`
+            : activeItems.map((m) => {
+                const fb = m.poster_path ? `https://image.tmdb.org/t/p/w200${m.poster_path}` : '';
+                const poster = m.poster_path
+                    ? `<img class="row-poster js-person-open-movie" data-id="${m.id}" style="cursor:pointer;" ${mediaImgAttrs(m.poster_small_cache_url, fb)} alt="" loading="lazy">`
+                    : `<div class="row-poster"></div>`;
+                const yearStr = m.release_date ? m.release_date.slice(0, 4) : '연도 미상';
+                const tmdbStar = m.vote_average && Number(m.vote_average) > 0 ? `TMDB ★ ${Number(m.vote_average).toFixed(1)}` : '';
+                const roleStr = m.role ? (isDirTab ? '감독' : `배역: ${m.role}`) : '';
+                const genreStr = (m.genre_names || []).slice(0, 3).join(', ');
+                const subLine = [yearStr, roleStr, genreStr, tmdbStar].filter(Boolean).join(' · ');
+
+                let statusBadge = '';
+                if (m.user_rating) {
+                    statusBadge = `<span class="account-badge ok">내 별점 ★ ${Number(m.user_rating).toFixed(1)}</span>`;
+                } else if (m.is_watched) {
+                    statusBadge = `<span class="tag-status">시청 완료</span>`;
+                }
+
+                const wishBtn = !m.is_watched
+                    ? `<button type="button" class="btn-mini js-person-toggle-wish" data-id="${m.id}" data-saved="${m.is_wishlisted ? '1' : '0'}" data-title="${escapeHtml(m.title)}" data-poster="${escapeHtml(m.poster_path || '')}" data-release="${escapeHtml(m.release_date || '')}" data-rating="${m.vote_average || 0}">${m.is_wishlisted ? '담김' : '+ 보고싶은'}</button>`
+                    : '';
+
+                return `
+                    <div class="movie-row-item">
+                        ${poster}
+                        <div class="row-info">
+                            <div class="row-title js-person-open-movie" data-id="${m.id}" style="cursor:pointer;">${escapeHtml(m.title)}</div>
+                            <div class="row-sub">${escapeHtml(subLine)}</div>
+                            ${statusBadge ? `<div style="margin-top:4px;">${statusBadge}</div>` : ''}
+                        </div>
+                        <div class="row-actions">
+                            ${wishBtn}
+                            <button type="button" class="btn-mini js-person-open-movie" data-id="${m.id}">상세 · 별점</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+        els.personModalBody.innerHTML = `
+            <div class="person-header-box">
+                ${avatarHtml}
+                <div class="person-meta-info">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                        <h3 class="person-name-title">${escapeHtml(p.name)}</h3>
+                        ${officialHpHtml}
+                    </div>
+                    <div class="person-sub-facts">${subFacts.join(' · ')}</div>
+                </div>
+            </div>
+
+            <div class="person-controls-bar">
+                <div class="chip-grid" role="tablist" aria-label="연출작 및 출연작 탭">
+                    ${dirList.length > 0 ? `<button type="button" class="chip js-person-tab ${isDirTab ? 'active' : ''}" data-tab="directed">연출작 (${dirList.length}편)</button>` : ''}
+                    ${actList.length > 0 ? `<button type="button" class="chip js-person-tab ${!isDirTab ? 'active' : ''}" data-tab="acted">출연작 (${actList.length}편)</button>` : ''}
+                </div>
+                <div class="chip-grid" role="group" aria-label="필모그래피 정렬">
+                    <button type="button" class="chip js-person-sort ${state.personSort === 'popularity' ? 'active' : ''}" data-sort="popularity">대표 인기작순</button>
+                    <button type="button" class="chip js-person-sort ${state.personSort === 'latest' ? 'active' : ''}" data-sort="latest">최신 개봉순</button>
+                </div>
+            </div>
+
+            <div class="filmography-list">
+                ${rowsHtml}
+            </div>
+        `;
+    }
+
+    async function openPersonFilmographyModal(personId, roleHint = '', sortOverride = null, tabOverride = null) {
+        if (!personId) return;
+        state.personSort = sortOverride || 'popularity';
+        els.movieDetailModal.classList.remove('open');
+        els.personModalTitle.textContent = '필모그래피 조회';
+        els.personModalBody.innerHTML = '<p style="color:var(--text-secondary);padding:24px 0;text-align:center;">연출 · 출연 작품 목록을 불러오는 중...</p>';
+        els.personFilmographyModal.classList.add('open');
+
+        try {
+            const params = new URLSearchParams({
+                role: roleHint || '',
+                sort: state.personSort,
+            });
+            const data = await apiFetch(`/api/people/${encodeURIComponent(personId)}/filmography?${params.toString()}`);
+            state.activePersonData = data;
+            state.personActiveTab = tabOverride || data.default_tab || 'acted';
+            renderPersonFilmographyContent();
+            checkHealth();
+        } catch (err) {
+            els.personModalBody.innerHTML = `<p style="color:#fda4af;padding:24px 0;text-align:center;">${escapeHtml(err.message || '필모그래피를 불러오지 못했습니다.')}</p>`;
         }
     }
 
@@ -2415,9 +2598,91 @@
         }
     });
 
+    els.detailModalBody.addEventListener('click', (e) => {
+        const personTrigger = e.target.closest('.js-open-person');
+        if (personTrigger) {
+            const pid = Number(personTrigger.dataset.personId);
+            const role = personTrigger.dataset.role || '';
+            if (pid) openPersonFilmographyModal(pid, role);
+        }
+    });
+
+    els.backToPersonBtn.addEventListener('click', () => {
+        const prev = state.returnToPerson;
+        if (prev && prev.personId) {
+            openPersonFilmographyModal(prev.personId, prev.role || '', prev.sort || 'popularity', prev.tab || null);
+        }
+    });
+
+    els.personModalBody.addEventListener('click', async (e) => {
+        const tabBtn = e.target.closest('.js-person-tab');
+        if (tabBtn) {
+            state.personActiveTab = tabBtn.dataset.tab;
+            renderPersonFilmographyContent();
+            return;
+        }
+        const sortBtn = e.target.closest('.js-person-sort');
+        if (sortBtn && state.activePersonData && state.activePersonData.person) {
+            const nextSort = sortBtn.dataset.sort;
+            if (nextSort && nextSort !== state.personSort) {
+                await openPersonFilmographyModal(
+                    state.activePersonData.person.id,
+                    '',
+                    nextSort,
+                    state.personActiveTab
+                );
+            }
+            return;
+        }
+        const wishBtn = e.target.closest('.js-person-toggle-wish');
+        if (wishBtn && state.activePersonData) {
+            const mid = Number(wishBtn.dataset.id);
+            const saved = wishBtn.dataset.saved === '1';
+            try {
+                if (saved) {
+                    await apiFetch(`/api/wishlist/${mid}`, { method: 'DELETE' });
+                } else {
+                    await apiFetch('/api/wishlist', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            movie_id: mid,
+                            title: wishBtn.dataset.title,
+                            poster_path: wishBtn.dataset.poster || null,
+                            release_date: wishBtn.dataset.release || '',
+                            vote_average: Number(wishBtn.dataset.rating || 0),
+                        }),
+                    });
+                }
+                const listA = state.activePersonData.directed || [];
+                const listB = state.activePersonData.acted || [];
+                [...listA, ...listB].forEach((x) => {
+                    if (x.id === mid) x.is_wishlisted = !saved;
+                });
+                renderPersonFilmographyContent();
+                await refreshCurrentMainView();
+            } catch (err) {
+                alert('보고 싶은 영화 처리에 실패했습니다.');
+            }
+            return;
+        }
+        const movieTrigger = e.target.closest('.js-person-open-movie');
+        if (movieTrigger && state.activePersonData && state.activePersonData.person) {
+            const mid = Number(movieTrigger.dataset.id);
+            const fromPerson = {
+                personId: state.activePersonData.person.id,
+                tab: state.personActiveTab,
+                sort: state.personSort,
+            };
+            els.personFilmographyModal.classList.remove('open');
+            openMovieDetailModal(mid, fromPerson);
+        }
+    });
+
+    els.closePersonModalBtn.addEventListener('click', () => els.personFilmographyModal.classList.remove('open'));
     els.closeDetailModalBtn.addEventListener('click', () => els.movieDetailModal.classList.remove('open'));
     els.closeVideoModalBtn.addEventListener('click', closeVideoModal);
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal].forEach((m) => {
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
@@ -2428,7 +2693,7 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeVideoModal();
-            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal].forEach((m) => m.classList.remove('open'));
+            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal, els.movieDetailModal, els.personFilmographyModal].forEach((m) => m.classList.remove('open'));
         }
     });
 

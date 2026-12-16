@@ -30,6 +30,8 @@ CACHE_TABLES = (
     "movies",
     "movie_genres",
     "movie_details",
+    "production_companies",
+    "person_filmography",
     "media_cache",
     "ott_providers",
     "movie_ott_providers",
@@ -263,6 +265,31 @@ def init_db():
             directors_json TEXT NOT NULL DEFAULT '[]',
             cast_json TEXT NOT NULL DEFAULT '[]',
             countries_json TEXT NOT NULL DEFAULT '[]',
+            companies_json TEXT,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.production_companies (
+            company_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            logo_path TEXT,
+            origin_country TEXT,
+            homepage TEXT,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.person_filmography (
+            person_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            known_for_department TEXT,
+            profile_path TEXT,
+            birthday TEXT,
+            place_of_birth TEXT,
+            homepage TEXT,
+            directed_json TEXT NOT NULL DEFAULT '[]',
+            acted_json TEXT NOT NULL DEFAULT '[]',
             updated_at TEXT NOT NULL
         )
         """,
@@ -379,6 +406,11 @@ def init_db():
                 cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0")
             if "reviewed_at" not in w_cols:
                 cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN reviewed_at TEXT")
+
+            cur.execute(f"PRAGMA {CACHE_SCHEMA}.table_info(movie_details)")
+            md_cols = {dict(r)["name"] for r in cur.fetchall()}
+            if "companies_json" not in md_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movie_details ADD COLUMN companies_json TEXT")
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
@@ -393,6 +425,7 @@ def init_db():
                 f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS is_public INTEGER NOT NULL DEFAULT 0"
             )
             cur.execute(f"ALTER TABLE {AUTH_SCHEMA}.watched_movies ADD COLUMN IF NOT EXISTS reviewed_at TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movie_details ADD COLUMN IF NOT EXISTS companies_json TEXT")
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
         cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
@@ -404,6 +437,8 @@ def clear_movie_cache_only():
     now = _now_iso()
     wipe_targets = (
         "api_query_cache",
+        "person_filmography",
+        "production_companies",
         "movie_details",
         "media_cache",
         "kr_theatrical_releases",
@@ -1359,6 +1394,7 @@ def get_movie_details_cache(movie_id):
     if not row:
         return None
     r = dict(row)
+    raw_companies = r.get("companies_json")
     return {
         "movie_id": int(r["movie_id"]),
         "runtime": r.get("runtime"),
@@ -1367,6 +1403,8 @@ def get_movie_details_cache(movie_id):
         "directors": json.loads(r.get("directors_json") or "[]"),
         "cast": json.loads(r.get("cast_json") or "[]"),
         "countries": json.loads(r.get("countries_json") or "[]"),
+        "companies": json.loads(raw_companies) if raw_companies is not None else [],
+        "companies_checked": raw_companies is not None,
         "updated_at": r.get("updated_at"),
     }
 
@@ -1383,12 +1421,14 @@ def save_movie_details_cache(movie_id, details):
     directors_json = json.dumps(details.get("directors") or [], ensure_ascii=False)
     cast_json = json.dumps(details.get("cast") or [], ensure_ascii=False)
     countries_json = json.dumps(details.get("countries") or [], ensure_ascii=False)
+    companies_json = json.dumps(details.get("companies") or [], ensure_ascii=False)
 
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.movie_details (
-            movie_id, runtime, tagline, overview_full, directors_json, cast_json, countries_json, updated_at
+            movie_id, runtime, tagline, overview_full,
+            directors_json, cast_json, countries_json, companies_json, updated_at
         )
-        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
         ON CONFLICT (movie_id) DO UPDATE SET
             runtime = COALESCE(EXCLUDED.runtime, movie_details.runtime),
             tagline = CASE WHEN EXCLUDED.tagline <> '' THEN EXCLUDED.tagline ELSE movie_details.tagline END,
@@ -1396,13 +1436,140 @@ def save_movie_details_cache(movie_id, details):
             directors_json = EXCLUDED.directors_json,
             cast_json = EXCLUDED.cast_json,
             countries_json = EXCLUDED.countries_json,
+            companies_json = EXCLUDED.companies_json,
             updated_at = EXCLUDED.updated_at
     """
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
             sql,
-            (int(movie_id), runtime_val, tagline, overview_full, directors_json, cast_json, countries_json, now),
+            (
+                int(movie_id),
+                runtime_val,
+                tagline,
+                overview_full,
+                directors_json,
+                cast_json,
+                countries_json,
+                companies_json,
+                now,
+            ),
+        )
+
+
+def get_production_companies_map(company_ids):
+    clean_ids = sorted({int(cid) for cid in (company_ids or []) if str(cid).isdigit()})
+    if not clean_ids:
+        return {}
+    p = _ph()
+    placeholders = ", ".join([p] * len(clean_ids))
+    sql = f"""
+        SELECT company_id, name, logo_path, origin_country, homepage, updated_at
+        FROM {CACHE_SCHEMA}.production_companies
+        WHERE company_id IN ({placeholders})
+    """
+    result = {}
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, tuple(clean_ids))
+        for r in cur.fetchall():
+            d = dict(r)
+            result[int(d["company_id"])] = d
+    return result
+
+
+def save_production_company(company_info):
+    if not company_info or not company_info.get("id"):
+        return
+    p = _ph()
+    now = _now_iso()
+    cid = int(company_info["id"])
+    name = (company_info.get("name") or f"제작사 #{cid}").strip()
+    logo_path = company_info.get("logo_path")
+    origin_country = (company_info.get("origin_country") or "").strip()
+    homepage = (company_info.get("homepage") or "").strip()
+
+    sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.production_companies (
+            company_id, name, logo_path, origin_country, homepage, updated_at
+        )
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p})
+        ON CONFLICT (company_id) DO UPDATE SET
+            name = EXCLUDED.name,
+            logo_path = COALESCE(EXCLUDED.logo_path, production_companies.logo_path),
+            origin_country = CASE WHEN EXCLUDED.origin_country <> '' THEN EXCLUDED.origin_country ELSE production_companies.origin_country END,
+            homepage = EXCLUDED.homepage,
+            updated_at = EXCLUDED.updated_at
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, (cid, name, logo_path, origin_country, homepage, now))
+
+
+def get_person_filmography_cache(person_id):
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"SELECT * FROM {CACHE_SCHEMA}.person_filmography WHERE person_id = {p}",
+            (int(person_id),),
+        )
+        row = cur.fetchone()
+    if not row:
+        return None
+    r = dict(row)
+    return {
+        "person_id": int(r["person_id"]),
+        "name": r.get("name") or "",
+        "known_for_department": r.get("known_for_department") or "",
+        "profile_path": r.get("profile_path"),
+        "birthday": r.get("birthday") or "",
+        "place_of_birth": r.get("place_of_birth") or "",
+        "homepage": r.get("homepage") or "",
+        "directed": json.loads(r.get("directed_json") or "[]"),
+        "acted": json.loads(r.get("acted_json") or "[]"),
+        "updated_at": r.get("updated_at"),
+    }
+
+
+def save_person_filmography_cache(person_id, data):
+    if not data:
+        return
+    p = _ph()
+    now = _now_iso()
+    sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.person_filmography (
+            person_id, name, known_for_department, profile_path,
+            birthday, place_of_birth, homepage, directed_json, acted_json, updated_at
+        )
+        VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+        ON CONFLICT (person_id) DO UPDATE SET
+            name = EXCLUDED.name,
+            known_for_department = EXCLUDED.known_for_department,
+            profile_path = COALESCE(EXCLUDED.profile_path, person_filmography.profile_path),
+            birthday = EXCLUDED.birthday,
+            place_of_birth = EXCLUDED.place_of_birth,
+            homepage = EXCLUDED.homepage,
+            directed_json = EXCLUDED.directed_json,
+            acted_json = EXCLUDED.acted_json,
+            updated_at = EXCLUDED.updated_at
+    """
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            sql,
+            (
+                int(person_id),
+                (data.get("name") or f"인물 #{person_id}").strip(),
+                (data.get("known_for_department") or "").strip(),
+                data.get("profile_path"),
+                (data.get("birthday") or "").strip(),
+                (data.get("place_of_birth") or "").strip(),
+                (data.get("homepage") or "").strip(),
+                json.dumps(data.get("directed") or [], ensure_ascii=False),
+                json.dumps(data.get("acted") or [], ensure_ascii=False),
+                now,
+            ),
         )
 
 

@@ -22,6 +22,8 @@ from tmdb_api_client import (
     discover_movies,
     get_movie_trailer,
     get_movie_full_details,
+    get_company_details,
+    get_person_filmography,
     search_youtube,
 )
 
@@ -1247,9 +1249,67 @@ def _attach_person_media(person):
     return p
 
 
+def _resolve_production_companies(raw_companies):
+    if not raw_companies:
+        return []
+    company_ids = [c["id"] for c in raw_companies if c.get("id")]
+    cached_map = db.get_production_companies_map(company_ids)
+    has_tmdb_key = bool(get_tmdb_api_key())
+
+    resolved = []
+    for c in raw_companies:
+        cid = c.get("id")
+        if not cid:
+            continue
+        cid = int(cid)
+        if cid in cached_map:
+            db.record_api_metric("tmdb", hit=True)
+            comp = cached_map[cid]
+        elif has_tmdb_key:
+            fetched_c = get_company_details(cid)
+            if fetched_c:
+                db.save_production_company(fetched_c)
+                comp = fetched_c
+            else:
+                comp = {
+                    "id": cid,
+                    "name": c.get("name") or f"제작사 #{cid}",
+                    "logo_path": c.get("logo_path"),
+                    "origin_country": c.get("origin_country") or "",
+                    "homepage": "",
+                }
+                db.save_production_company(comp)
+        else:
+            comp = {
+                "id": cid,
+                "name": c.get("name") or f"제작사 #{cid}",
+                "logo_path": c.get("logo_path"),
+                "origin_country": c.get("origin_country") or "",
+                "homepage": "",
+            }
+
+        official_hp = (comp.get("homepage") or "").strip()
+        has_official = official_hp.startswith(("http://", "https://"))
+        logo_path = comp.get("logo_path") or c.get("logo_path")
+        resolved.append(
+            {
+                "id": cid,
+                "name": comp.get("name") or c.get("name") or f"제작사 #{cid}",
+                "origin_country": comp.get("origin_country") or c.get("origin_country") or "",
+                "logo_path": logo_path,
+                "logo_cache_url": media_store.build_logo_cache_url(logo_path),
+                "logo_fallback_url": f"https://image.tmdb.org/t/p/w92{logo_path}" if logo_path else None,
+                "official_homepage": official_hp if has_official else None,
+                "has_official_homepage": has_official,
+                "link_url": official_hp if has_official else f"https://www.themoviedb.org/company/{cid}",
+            }
+        )
+    return resolved
+
+
 @app.route("/api/movies/<int:movie_id>/detail", methods=["GET", "OPTIONS"])
 def api_movie_detail(movie_id):
-    """영화 줄거리 전문·감독·출연진(상위 5명+전체보기)·러닝타임 및 내 별점·공개 한줄평을 반환합니다."""
+    """영화 줄거리 전문·감독·출연진·제작사(공식 페이지)·러닝타임 및 내 별점·공개 한줄평을 반환합니다."""
     if request.method == "OPTIONS":
         return ("", 204)
     ensure_db_ready()
@@ -1261,7 +1321,7 @@ def api_movie_detail(movie_id):
     details_cached = db.get_movie_details_cache(movie_id)
     base_movie = db.get_single_movie(movie_id)
 
-    if details_cached is not None:
+    if details_cached is not None and details_cached.get("companies_checked"):
         db.record_api_metric("tmdb", hit=True)
     elif get_tmdb_api_key():
         fetched = get_movie_full_details(movie_id)
@@ -1304,12 +1364,14 @@ def api_movie_detail(movie_id):
         "directors": [],
         "cast": [],
         "countries": [],
+        "companies": [],
     }
 
     runtime_val = det.get("runtime")
     overview_full = det.get("overview_full") or movie_obj.get("overview") or ""
     directors = [_attach_person_media(d) for d in (det.get("directors") or [])]
     cast_all = [_attach_person_media(c) for c in (det.get("cast") or [])]
+    production_companies = _resolve_production_companies(det.get("companies") or [])
 
     my_review = db.get_user_movie_review(owner_key, movie_id)
     wishlist_ids = db.get_wishlist_id_set(owner_key)
@@ -1325,6 +1387,7 @@ def api_movie_detail(movie_id):
             "tagline": det.get("tagline") or "",
             "overview_full": overview_full,
             "countries": det.get("countries") or [],
+            "production_companies": production_companies,
             "directors": directors,
             "cast": cast_all,
             "cast_preview_limit": 5,
@@ -1349,6 +1412,120 @@ def api_movie_detail(movie_id):
                 (auth_user.get("review_visibility_mode") or "per_review") if auth_user else "guest_local"
             ),
             "public_reviews": public_reviews,
+        }
+    )
+
+
+def _sort_and_enrich_filmography_items(items, sort_mode, genre_map, watched_ids, wishlist_ids, ratings_map):
+    cloned = [dict(x) for x in (items or [])]
+    if sort_mode == "latest":
+        cloned.sort(
+            key=lambda m: (
+                1 if m.get("release_date") else 0,
+                m.get("release_date") or "",
+                float(m.get("popularity") or 0.0),
+            ),
+            reverse=True,
+        )
+    else:
+        cloned.sort(
+            key=lambda m: (
+                0 if "archive footage" not in (m.get("role") or "").lower() else 1,
+                -float(m.get("popularity") or 0.0),
+                -float(m.get("vote_average") or 0.0),
+            )
+        )
+
+    enriched = []
+    for m in cloned:
+        mid = int(m["id"])
+        pp = m.get("poster_path")
+        m["poster_cache_url"] = media_store.build_poster_cache_url(pp, "w500")
+        m["poster_small_cache_url"] = media_store.build_poster_cache_url(pp, "w200")
+        m["genre_names"] = [genre_map.get(gid, "기타") for gid in (m.get("genre_ids") or []) if genre_map.get(gid)]
+        m["is_watched"] = mid in watched_ids
+        m["is_wishlisted"] = mid in wishlist_ids
+        rev = ratings_map.get(mid)
+        m["user_rating"] = rev["user_rating"] if rev else None
+        enriched.append(m)
+    return enriched
+
+
+@app.route("/api/people/<int:person_id>/filmography", methods=["GET", "OPTIONS"])
+def api_person_filmography(person_id):
+    """감독·출연 배우의 연출작·출연작 필모그래피 목록을 DB 캐시 우선으로 반환합니다."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    owner_key = _resolve_owner_key()
+    preferred_role = (request.args.get("role") or "").strip().lower()
+    sort_mode = "latest" if request.args.get("sort") == "latest" else "popularity"
+    _, genre_map = _ensure_genres_map()
+
+    cached = db.get_person_filmography_cache(person_id)
+    if cached is not None:
+        db.record_api_metric("tmdb", hit=True)
+    elif get_tmdb_api_key():
+        fetched = get_person_filmography(person_id)
+        if fetched:
+            db.save_person_filmography_cache(person_id, fetched)
+            top_seed = sorted(
+                (fetched.get("directed") or []) + (fetched.get("acted") or []),
+                key=lambda x: float(x.get("popularity") or 0.0),
+                reverse=True,
+            )[:40]
+            if top_seed:
+                db.upsert_movies(top_seed)
+            cached = db.get_person_filmography_cache(person_id)
+
+    if not cached:
+        return jsonify({"error": "해당 감독 또는 배우의 필모그래피 정보를 찾을 수 없습니다."}), 404
+
+    watched_ids = db.get_watched_id_set(owner_key)
+    wishlist_ids = db.get_wishlist_id_set(owner_key)
+    ratings_map = db.get_user_ratings_map(owner_key)
+
+    directed_list = _sort_and_enrich_filmography_items(
+        cached.get("directed"), sort_mode, genre_map, watched_ids, wishlist_ids, ratings_map
+    )
+    acted_list = _sort_and_enrich_filmography_items(
+        cached.get("acted"), sort_mode, genre_map, watched_ids, wishlist_ids, ratings_map
+    )
+
+    if preferred_role == "director" and directed_list:
+        default_tab = "directed"
+    elif preferred_role == "actor" and acted_list:
+        default_tab = "acted"
+    elif cached.get("known_for_department") == "Directing" and directed_list:
+        default_tab = "directed"
+    else:
+        default_tab = "acted" if acted_list else "directed"
+
+    pp = cached.get("profile_path")
+    dept_map = {"Directing": "연출 · 감독", "Acting": "연기 · 배우", "Writing": "각본", "Production": "제작"}
+    person_info = {
+        "id": cached["person_id"],
+        "name": cached["name"],
+        "known_for_department": cached.get("known_for_department") or "",
+        "department_label": dept_map.get(cached.get("known_for_department"), cached.get("known_for_department") or "영화인"),
+        "profile_path": pp,
+        "profile_cache_url": media_store.build_profile_cache_url(pp),
+        "profile_fallback_url": f"https://image.tmdb.org/t/p/w185{pp}" if pp else None,
+        "birthday": cached.get("birthday") or "",
+        "place_of_birth": cached.get("place_of_birth") or "",
+        "homepage": cached.get("homepage") or None,
+    }
+
+    return jsonify(
+        {
+            "person": person_info,
+            "sort": sort_mode,
+            "default_tab": default_tab,
+            "directed_count": len(directed_list),
+            "acted_count": len(acted_list),
+            "directed": directed_list,
+            "acted": acted_list,
         }
     )
 

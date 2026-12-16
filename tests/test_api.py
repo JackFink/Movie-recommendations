@@ -527,3 +527,156 @@ def test_movie_detail_modal_credits_cache_and_profile_disk_cache(client, monkeyp
     assert p1.status_code == 200
     assert p2.status_code == 200
     assert dl_calls["count"] == 1
+
+
+def test_production_companies_official_homepage_and_fallback_cache(client, monkeypatch):
+    import app as flask_app
+
+    company_api_calls = {"count": 0}
+
+    def fake_details_with_companies(movie_id, language="ko-KR"):
+        return {
+            "movie_base": None,
+            "runtime": 150,
+            "tagline": "",
+            "overview_full": "줄거리 전문",
+            "directors": [{"id": 1032, "name": "마틴 스콜세지", "profile_path": None}],
+            "cast": [],
+            "countries": ["미국"],
+            "companies": [
+                {"id": 81121, "name": "Imperative Entertainment", "logo_path": "/imp.png", "origin_country": "US"},
+                {"id": 194232, "name": "Apple Studios", "logo_path": "/apple.png", "origin_country": "US"},
+            ],
+        }
+
+    def fake_company_details(company_id):
+        company_api_calls["count"] += 1
+        if int(company_id) == 81121:
+            return {
+                "id": 81121,
+                "name": "Imperative Entertainment",
+                "logo_path": "/imp.png",
+                "origin_country": "US",
+                "homepage": "https://www.imperativeentertainment.com/",
+            }
+        return {
+            "id": 194232,
+            "name": "Apple Studios",
+            "logo_path": "/apple.png",
+            "origin_country": "US",
+            "homepage": "",
+        }
+
+    monkeypatch.setattr(flask_app, "get_tmdb_api_key", lambda: "fake-tmdb-key")
+    monkeypatch.setattr(flask_app, "get_movie_full_details", fake_details_with_companies)
+    monkeypatch.setattr(flask_app, "get_company_details", fake_company_details)
+    monkeypatch.setattr(flask_app, "get_movie_kr_theatrical_info", lambda mid, today_iso=None: None)
+
+    d1 = client.get("/api/movies/102/detail").get_json()
+    pcs = d1["movie"]["production_companies"]
+    assert len(pcs) == 2
+
+    imp = next(c for c in pcs if c["id"] == 81121)
+    assert imp["has_official_homepage"] is True
+    assert imp["official_homepage"] == "https://www.imperativeentertainment.com/"
+    assert imp["link_url"] == "https://www.imperativeentertainment.com/"
+    assert imp["logo_cache_url"] == "/api/media/logo/imp.png"
+
+    apple = next(c for c in pcs if c["id"] == 194232)
+    assert apple["has_official_homepage"] is False
+    assert apple["official_homepage"] is None
+    assert apple["link_url"] == "https://www.themoviedb.org/company/194232"
+    assert company_api_calls["count"] == 2
+
+    # 2회차 조회: 제작사 캐시(cache_schema.production_companies) 적중으로 외부 제작사 API 호출 0회
+    client.get("/api/movies/102/detail")
+    assert company_api_calls["count"] == 2
+
+
+def test_person_filmography_director_actor_sorting_and_cache(client, monkeypatch):
+    import app as flask_app
+
+    person_calls = {"count": 0}
+
+    def fake_person_filmography(person_id, language="ko-KR"):
+        person_calls["count"] += 1
+        return {
+            "person_id": int(person_id),
+            "name": "테스트 감독배우",
+            "known_for_department": "Acting",
+            "profile_path": "/person_99.jpg",
+            "birthday": "1974-11-11",
+            "place_of_birth": "Los Angeles, USA",
+            "homepage": "https://example-actor.com",
+            "directed": [
+                {
+                    "id": 101,
+                    "title": "초기 연출작",
+                    "original_title": "Early Film",
+                    "release_date": "2010-05-01",
+                    "poster_path": "/p101.jpg",
+                    "popularity": 80.0,
+                    "vote_average": 7.9,
+                    "vote_count": 200,
+                    "genre_ids": [878],
+                    "role": "감독",
+                },
+                {
+                    "id": 102,
+                    "title": "최신 연출작",
+                    "original_title": "New Film",
+                    "release_date": "2026-08-15",
+                    "poster_path": "/p102.jpg",
+                    "popularity": 45.0,
+                    "vote_average": 8.1,
+                    "vote_count": 120,
+                    "genre_ids": [28],
+                    "role": "감독",
+                },
+            ],
+            "acted": [
+                {
+                    "id": 501,
+                    "title": "자료화면 다큐",
+                    "original_title": "Docu",
+                    "release_date": "2024-01-01",
+                    "poster_path": "/p501.jpg",
+                    "popularity": 500.0,
+                    "vote_average": 7.0,
+                    "vote_count": 30,
+                    "genre_ids": [],
+                    "role": "Self (archive footage)",
+                },
+                {
+                    "id": 103,
+                    "title": "대표 주연작",
+                    "original_title": "Lead Movie",
+                    "release_date": "2018-11-20",
+                    "poster_path": "/p103.jpg",
+                    "popularity": 120.0,
+                    "vote_average": 8.5,
+                    "vote_count": 1500,
+                    "genre_ids": [27],
+                    "role": "주인공 역",
+                },
+            ],
+        }
+
+    monkeypatch.setattr(flask_app, "get_tmdb_api_key", lambda: "fake-tmdb-key")
+    monkeypatch.setattr(flask_app, "get_person_filmography", fake_person_filmography)
+
+    guest_hdr = {"X-Client-Id": "filmog-tester"}
+    client.put("/api/watched/103/review", headers=guest_hdr, json={"user_rating": 4.5, "review_comment": "명연기"})
+
+    # 1) 감독 칩 클릭 시(role=director): 기본 탭이 directed 이고 대표 인기작순 정렬
+    f_dir = client.get("/api/people/99/filmography?role=director&sort=popularity", headers=guest_hdr).get_json()
+    assert f_dir["default_tab"] == "directed"
+    assert f_dir["directed"][0]["id"] == 101
+    # 출연작 인기순에서는 archive footage 가 주연작(103) 뒤로 밀려야 함
+    assert f_dir["acted"][0]["id"] == 103
+    assert f_dir["acted"][0]["user_rating"] == 4.5
+
+    # 2) 최신 개봉순(sort=latest) 조회: 2026년 최신 연출작(102)이 먼저 나오고 캐시 적중으로 외부 호출 증가 0회
+    f_latest = client.get("/api/people/99/filmography?role=director&sort=latest", headers=guest_hdr).get_json()
+    assert f_latest["directed"][0]["id"] == 102
+    assert person_calls["count"] == 1
