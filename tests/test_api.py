@@ -703,12 +703,26 @@ def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
     assert "pendingOpenPrefAfterLogin" in js
     assert "scrollToPrefs" in js
 
-    # 4) 상단 로그인 사용자 프로필 칩과 '계정 · 취향 설정' 버튼 단일 버튼 병합 확인
+    # 4) 우측 상단 고정(fixed) 원형 계정 아이콘 분리 및 로그아웃 버튼의 계정 모달 내부 이동 확인
+    floating_idx = html.index('id="authActionArea" class="floating-account-corner"')
+    header_idx = html.index('<header class="top-header">')
+    assert floating_idx < header_idx
+
+    acc_logout_idx = html.index('id="accountLogoutBtn"')
+    detail_modal_idx = html.index('id="movieDetailModal"')
+    assert acc_idx < acc_logout_idx < detail_modal_idx
+
+    assert ".floating-account-corner {" in css
+    assert "position: fixed;" in css
+    assert ".account-icon-btn {" in css
+    assert "border-radius: 50%;" in css
+
     assert "userChipBtn" not in js
-    assert 'id="openAccountModalBtn" class="user-chip"' in js
-    assert 'class="user-chip-name"' in js
-    assert 'class="user-chip-divider"' in js
-    assert '<span class="user-chip-action">계정 · 취향 설정</span>' in js
+    assert 'id="logoutBtn"' not in js
+    assert 'class="account-icon-btn logged-in"' in js
+    assert 'class="account-icon-btn guest"' in js
+    assert "if (els.serverToggleBtn)" in js
+    assert "if (els.bannerOpenPrefBtn)" in js
 
 
 def test_light_mode_typography_transparent_modals_and_zoom_hover(client):

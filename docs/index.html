@@ -1,22 +1,39 @@
 <!DOCTYPE html>
 <html lang="ko">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TMDB 맞춤 영화 추천 · 상영관 개봉예정작 & 한국 OTT 인기 차트</title>
+    <title>삼촌이 추천해 줄게-</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=10">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css?v=11">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=10" defer></script>
+    <script src="./app.js?v=11" defer></script>
 </head>
+
 <body>
+    <!-- 우측 상단 고정(fixed) 원형 계정 아이콘 -->
+    <div id="authActionArea" class="floating-account-corner" aria-label="계정 메뉴">
+        <button type="button" id="openAuthModalBtn" class="account-icon-btn guest" aria-label="로그인 / 회원가입"
+            title="로그인 / 회원가입">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+        </button>
+    </div>
+
     <div class="page-shell">
         <header class="top-header">
             <div class="brand-group">
                 <h1>
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#e11d48" stroke-width="2.2"
+                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="2" y="2" width="20" height="20" rx="2.5"></rect>
                         <line x1="7" y1="2" x2="7" y2="22"></line>
                         <line x1="17" y1="2" x2="17" y2="22"></line>
@@ -26,17 +43,18 @@
                         <line x1="17" y1="17" x2="22" y2="17"></line>
                         <line x1="17" y1="7" x2="22" y2="7"></line>
                     </svg>
-                    TMDB 맞춤 영화 추천 · 개봉예정작 &amp; OTT 인기 차트
+                    제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small>
                 </h1>
-                <p>대한민국 상영관 개봉예정일(D-Day) · 한국 7대 OTT 인기 TOP 10 · 취향 맞춤 추천 · 미디어 영구 캐싱</p>
+                <p>차라리 안본걸 틀어놔야겠지?</p>
             </div>
 
             <div class="header-actions">
+                <!--
                 <button type="button" id="serverToggleBtn" class="status-pill" aria-expanded="false">
                     <span class="status-dot" aria-hidden="true"></span>
                     <span id="serverStatusText">Docker 서버 확인 중...</span>
                 </button>
-
+            -->
                 <button type="button" id="openWishlistModalBtn" class="btn">
                     보고 싶은 영화
                     <span id="wishlistCountBadge" class="badge-count">0</span>
@@ -46,10 +64,6 @@
                     시청 완료 · 추가
                     <span id="watchedCountBadge" class="badge-count">0</span>
                 </button>
-
-                <div id="authActionArea" style="display:flex; align-items:center; gap:8px;">
-                    <button type="button" id="openAuthModalBtn" class="btn btn-primary">로그인 / 회원가입</button>
-                </div>
             </div>
         </header>
 
@@ -57,12 +71,8 @@
         <section id="serverPanel" class="server-panel" aria-label="Docker 서버 및 API 캐시 현황">
             <div class="server-panel-row">
                 <label for="apiBaseInput">Docker API 서버 주소</label>
-                <input
-                    type="url"
-                    id="apiBaseInput"
-                    class="server-input"
-                    placeholder="예: http://localhost:5000 또는 https://xxxx.trycloudflare.com"
-                >
+                <input type="url" id="apiBaseInput" class="server-input"
+                    placeholder="예: http://localhost:5000 또는 https://xxxx.trycloudflare.com">
                 <button type="button" id="saveApiBtn" class="btn btn-primary">연결 적용</button>
                 <button type="button" id="resetApiBtn" class="btn">기본값(로컬)</button>
                 <button type="button" id="copyShareUrlBtn" class="btn">공유 링크 복사</button>
@@ -92,6 +102,7 @@
 
         <!-- 맞춤 추천 모드일 때 표시되는 취향 요약 배너 & 빠른 필터 -->
         <div id="recommendControlsWrap">
+            <!--
             <section id="tasteSummaryBanner" class="taste-banner" aria-label="적용된 추천 취향 요약">
                 <div id="tasteSummaryContent" class="taste-banner-info">
                     <strong>추천 취향 기준:</strong>
@@ -99,7 +110,7 @@
                 </div>
                 <button type="button" id="bannerOpenPrefBtn" class="btn-mini">취향 설정 변경</button>
             </section>
-
+        -->
             <section class="filter-bar" aria-label="빠른 추천 필터">
                 <div class="field-group">
                     <label for="genreSelect">빠른 단일 장르 필터</label>
@@ -110,12 +121,14 @@
 
                 <div class="field-group">
                     <label for="yearFromInput">개봉 시작 연도</label>
-                    <input type="number" id="yearFromInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2020)">
+                    <input type="number" id="yearFromInput" class="field-control" min="1950" max="2030"
+                        placeholder="전체 (예: 2020)">
                 </div>
 
                 <div class="field-group">
                     <label for="yearToInput">개봉 종료 연도</label>
-                    <input type="number" id="yearToInput" class="field-control" min="1950" max="2030" placeholder="전체 (예: 2026)">
+                    <input type="number" id="yearToInput" class="field-control" min="1950" max="2030"
+                        placeholder="전체 (예: 2026)">
                 </div>
 
                 <div class="field-group">
@@ -168,13 +181,16 @@
             </div>
             <div class="modal-body">
                 <div class="modal-tabs" role="tablist">
-                    <button type="button" id="watchedTabSearchBtn" class="modal-tab active" role="tab" aria-selected="true">영화 검색해서 선택 추가</button>
-                    <button type="button" id="watchedTabListBtn" class="modal-tab" role="tab" aria-selected="false">내 시청 완료 목록</button>
+                    <button type="button" id="watchedTabSearchBtn" class="modal-tab active" role="tab"
+                        aria-selected="true">영화 검색해서 선택 추가</button>
+                    <button type="button" id="watchedTabListBtn" class="modal-tab" role="tab" aria-selected="false">내 시청
+                        완료 목록</button>
                 </div>
 
                 <div id="watchedSearchPane">
                     <form id="watchedSearchForm" class="search-bar-row">
-                        <input type="text" id="watchedSearchInput" class="field-control" placeholder="이미 본 영화 제목을 검색하세요 (예: 인터스텔라, 기생충, 어벤져스)">
+                        <input type="text" id="watchedSearchInput" class="field-control"
+                            placeholder="이미 본 영화 제목을 검색하세요 (예: 인터스텔라, 기생충, 어벤져스)">
                         <button type="submit" class="btn btn-primary" style="flex-shrink:0;">검색</button>
                     </form>
                     <div id="watchedBatchBar" class="batch-bar" style="display:none;">
@@ -182,7 +198,8 @@
                         <button type="button" id="watchedBatchAddBtn" class="btn btn-primary">선택한 영화 시청 완료로 추가</button>
                     </div>
                     <div id="watchedSearchResults" class="movie-list-rows">
-                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">영화 제목을 검색한 뒤 체크박스로 여러 편을 선택해 시청 완료 목록에 추가할 수 있습니다.</p>
+                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">영화 제목을 검색한 뒤 체크박스로 여러
+                            편을 선택해 시청 완료 목록에 추가할 수 있습니다.</p>
                     </div>
                 </div>
 
@@ -205,8 +222,10 @@
             </div>
             <div class="modal-body">
                 <div class="modal-tabs" role="tablist">
-                    <button type="button" id="wishTabListBtn" class="modal-tab active" role="tab" aria-selected="true">담아둔 보고 싶은 영화</button>
-                    <button type="button" id="wishTabSearchBtn" class="modal-tab" role="tab" aria-selected="false">영화 검색해서 담기</button>
+                    <button type="button" id="wishTabListBtn" class="modal-tab active" role="tab"
+                        aria-selected="true">담아둔 보고 싶은 영화</button>
+                    <button type="button" id="wishTabSearchBtn" class="modal-tab" role="tab" aria-selected="false">영화
+                        검색해서 담기</button>
                 </div>
 
                 <div id="wishListPane">
@@ -223,7 +242,8 @@
                         <button type="button" id="wishBatchAddBtn" class="btn btn-primary">선택한 영화 목록에 담기</button>
                     </div>
                     <div id="wishSearchResults" class="movie-list-rows">
-                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화를 검색해 여러 편을 한 번에 담아둘 수 있습니다.</p>
+                        <p style="color:var(--text-secondary);text-align:center;padding:24px 0;">보고 싶은 영화를 검색해 여러 편을 한
+                            번에 담아둘 수 있습니다.</p>
                     </div>
                 </div>
             </div>
@@ -246,30 +266,36 @@
                 <div class="auth-divider">또는 이메일 계정 사용</div>
 
                 <div class="modal-tabs" role="tablist" aria-label="이메일 인증 방식 선택">
-                    <button type="button" id="tabLoginBtn" class="modal-tab active" role="tab" aria-selected="true">이메일 로그인</button>
-                    <button type="button" id="tabRegisterBtn" class="modal-tab" role="tab" aria-selected="false">이메일 회원가입</button>
+                    <button type="button" id="tabLoginBtn" class="modal-tab active" role="tab" aria-selected="true">이메일
+                        로그인</button>
+                    <button type="button" id="tabRegisterBtn" class="modal-tab" role="tab" aria-selected="false">이메일
+                        회원가입</button>
                 </div>
 
                 <form id="emailAuthForm" class="auth-form" novalidate>
                     <div id="nicknameFieldWrap" class="field-group" style="display:none;">
                         <label for="authNicknameInput">닉네임 (선택)</label>
-                        <input type="text" id="authNicknameInput" class="field-control" maxlength="32" placeholder="미입력 시 이메일 아이디 사용">
+                        <input type="text" id="authNicknameInput" class="field-control" maxlength="32"
+                            placeholder="미입력 시 이메일 아이디 사용">
                     </div>
 
                     <div class="field-group">
                         <label for="authEmailInput">이메일 주소</label>
-                        <input type="email" id="authEmailInput" class="field-control" autocomplete="email" placeholder="example@email.com" required>
+                        <input type="email" id="authEmailInput" class="field-control" autocomplete="email"
+                            placeholder="example@email.com" required>
                     </div>
 
                     <div class="field-group">
                         <label for="authPasswordInput">비밀번호</label>
-                        <input type="password" id="authPasswordInput" class="field-control" autocomplete="current-password" minlength="8" placeholder="비밀번호 8자 이상 입력" required>
+                        <input type="password" id="authPasswordInput" class="field-control"
+                            autocomplete="current-password" minlength="8" placeholder="비밀번호 8자 이상 입력" required>
                         <span class="auth-helper">로그인 시 취향 설정, 보고 싶은 영화, 시청 완료 목록이 내 계정으로 자동 동기화됩니다.</span>
                     </div>
 
                     <div id="authAlertBox" class="auth-alert" role="alert"></div>
 
-                    <button type="submit" id="authSubmitBtn" class="btn btn-primary" style="width:100%;">이메일로 로그인</button>
+                    <button type="submit" id="authSubmitBtn" class="btn btn-primary" style="width:100%;">이메일로
+                        로그인</button>
                 </form>
             </div>
         </div>
@@ -284,7 +310,10 @@
             </div>
             <div class="modal-body account-modal-body">
                 <div class="account-summary-box">
-                    <div class="account-email" id="accountEmailText"></div>
+                    <div class="account-summary-top">
+                        <div class="account-email" id="accountEmailText"></div>
+                        <button type="button" id="accountLogoutBtn" class="btn btn-logout-inline">로그아웃</button>
+                    </div>
                     <div class="account-badges" id="accountBadgesRow"></div>
                 </div>
 
@@ -293,15 +322,8 @@
                 <section class="account-section" aria-labelledby="accountProfileHeading">
                     <h3 id="accountProfileHeading">닉네임 변경</h3>
                     <form id="accountProfileForm" class="account-inline-form">
-                        <input
-                            type="text"
-                            id="accountNicknameInput"
-                            class="field-control"
-                            maxlength="32"
-                            placeholder="표시할 닉네임 (1~32자)"
-                            aria-label="새 닉네임"
-                            required
-                        >
+                        <input type="text" id="accountNicknameInput" class="field-control" maxlength="32"
+                            placeholder="표시할 닉네임 (1~32자)" aria-label="새 닉네임" required>
                         <button type="submit" id="saveProfileBtn" class="btn btn-primary">닉네임 저장</button>
                     </form>
                 </section>
@@ -367,7 +389,8 @@
 
                     <div class="pref-section" style="margin-bottom:0;border-bottom:0;padding-bottom:4px;">
                         <div class="pref-title">6. 최소 평점 기준 및 목록 노출 설정</div>
-                        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:8px;">
+                        <div
+                            style="display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap:12px; margin-top:8px;">
                             <div class="field-group">
                                 <label for="prefMinRatingSelect">최소 TMDB 평점</label>
                                 <select id="prefMinRatingSelect" class="field-control">
@@ -380,11 +403,13 @@
                             </div>
                             <div class="field-group">
                                 <label for="prefYearFromInput">선호 시작 연도</label>
-                                <input type="number" id="prefYearFromInput" class="field-control" min="1950" max="2030" placeholder="전체">
+                                <input type="number" id="prefYearFromInput" class="field-control" min="1950" max="2030"
+                                    placeholder="전체">
                             </div>
                             <div class="field-group">
                                 <label for="prefYearToInput">선호 종료 연도</label>
-                                <input type="number" id="prefYearToInput" class="field-control" min="1950" max="2030" placeholder="전체">
+                                <input type="number" id="prefYearToInput" class="field-control" min="1950" max="2030"
+                                    placeholder="전체">
                             </div>
                         </div>
 
@@ -392,7 +417,8 @@
                             <input type="checkbox" id="prefExcludeWishlistCheck" checked>
                             <span>'보고 싶은 영화'에 이미 담아둔 작품은 추천 10선에서 빼고 새로운 영화 추천받기</span>
                         </label>
-                        <p id="learnedGenresNote" style="margin-top:8px; font-size:0.8rem; color:#4338ca; font-weight:600;"></p>
+                        <p id="learnedGenresNote"
+                            style="margin-top:8px; font-size:0.8rem; color:#4338ca; font-weight:600;"></p>
                     </div>
 
                     <div id="accountPrefAlert" class="auth-alert" role="alert"></div>
@@ -409,37 +435,18 @@
                     <form id="accountPasswordForm" class="auth-form" novalidate>
                         <div id="currentPwWrap" class="field-group">
                             <label for="currentPasswordInput">현재 비밀번호</label>
-                            <input
-                                type="password"
-                                id="currentPasswordInput"
-                                class="field-control"
-                                autocomplete="current-password"
-                                placeholder="현재 비밀번호 입력"
-                            >
+                            <input type="password" id="currentPasswordInput" class="field-control"
+                                autocomplete="current-password" placeholder="현재 비밀번호 입력">
                         </div>
                         <div class="field-group">
                             <label for="newPasswordInput">새 비밀번호</label>
-                            <input
-                                type="password"
-                                id="newPasswordInput"
-                                class="field-control"
-                                autocomplete="new-password"
-                                minlength="8"
-                                placeholder="새 비밀번호 8자 이상 입력"
-                                required
-                            >
+                            <input type="password" id="newPasswordInput" class="field-control"
+                                autocomplete="new-password" minlength="8" placeholder="새 비밀번호 8자 이상 입력" required>
                         </div>
                         <div class="field-group">
                             <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
-                            <input
-                                type="password"
-                                id="confirmNewPasswordInput"
-                                class="field-control"
-                                autocomplete="new-password"
-                                minlength="8"
-                                placeholder="새 비밀번호 다시 입력"
-                                required
-                            >
+                            <input type="password" id="confirmNewPasswordInput" class="field-control"
+                                autocomplete="new-password" minlength="8" placeholder="새 비밀번호 다시 입력" required>
                         </div>
                         <button type="submit" id="savePasswordBtn" class="btn">비밀번호 저장</button>
                     </form>
@@ -448,18 +455,14 @@
                 <section class="account-section danger-zone" aria-labelledby="accountDeleteHeading">
                     <h3 id="accountDeleteHeading">회원 탈퇴 (영구 삭제)</h3>
                     <p class="auth-helper">
-                        탈퇴 시 <code>auth_schema</code>에 저장된 계정 정보, 취향·구독 OTT 설정, 시청 완료 목록, 보고 싶은 영화 목록이 즉시 영구 삭제되며 복구할 수 없습니다.
+                        탈퇴 시 <code>auth_schema</code>에 저장된 계정 정보, 취향·구독 OTT 설정, 시청 완료 목록, 보고 싶은 영화 목록이 즉시 영구 삭제되며 복구할 수
+                        없습니다.
                     </p>
                     <form id="accountDeleteForm" class="auth-form" novalidate>
                         <div class="field-group">
                             <label id="deleteConfirmLabel" for="deleteConfirmInput">본인 확인을 위해 현재 비밀번호를 입력해 주세요</label>
-                            <input
-                                type="password"
-                                id="deleteConfirmInput"
-                                class="field-control"
-                                placeholder="현재 비밀번호 입력"
-                                required
-                            >
+                            <input type="password" id="deleteConfirmInput" class="field-control"
+                                placeholder="현재 비밀번호 입력" required>
                         </div>
                         <button type="submit" id="deleteAccountBtn" class="btn btn-danger">회원 탈퇴 및 모든 개인 기록 삭제</button>
                     </form>
@@ -469,12 +472,15 @@
     </div>
 
     <!-- 6. 영화 상세 정보 (줄거리 전문 · 감독 · 제작사 공식 페이지 · 출연진 · 0.5점 별점 · 한줄평) 모달 -->
-    <div id="movieDetailModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div id="movieDetailModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="detailModalTitle">
         <div class="modal-card detail-modal-card">
             <div class="modal-header">
                 <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-                    <button type="button" id="backToPersonBtn" class="btn-mini" style="display:none;flex-shrink:0;">← 필모그래피로</button>
-                    <h2 id="detailModalTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">영화 상세 정보</h2>
+                    <button type="button" id="backToPersonBtn" class="btn-mini" style="display:none;flex-shrink:0;">←
+                        필모그래피로</button>
+                    <h2 id="detailModalTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">영화 상세
+                        정보</h2>
                 </div>
                 <button type="button" id="closeDetailModalBtn" class="btn">닫기</button>
             </div>
@@ -485,7 +491,8 @@
     </div>
 
     <!-- 7. 감독 · 출연 배우 필모그래피 조회 모달 -->
-    <div id="personFilmographyModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="personModalTitle">
+    <div id="personFilmographyModal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="personModalTitle">
         <div class="modal-card detail-modal-card">
             <div class="modal-header">
                 <h2 id="personModalTitle">감독 · 배우 필모그래피</h2>
@@ -503,20 +510,18 @@
             <div class="modal-header">
                 <h2 id="videoModalTitle">영상 재생</h2>
                 <div style="display:flex; gap:8px; align-items:center;">
-                    <a id="videoExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn">YouTube에서 열기</a>
+                    <a id="videoExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn">YouTube에서
+                        열기</a>
                     <button type="button" id="closeVideoModalBtn" class="btn">닫기</button>
                 </div>
             </div>
             <div class="video-frame-wrap">
-                <iframe
-                    id="videoIframe"
-                    src=""
-                    title="YouTube 영상 플레이어"
+                <iframe id="videoIframe" src="" title="YouTube 영상 플레이어"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowfullscreen
-                ></iframe>
+                    allowfullscreen></iframe>
             </div>
         </div>
     </div>
 </body>
+
 </html>

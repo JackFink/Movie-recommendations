@@ -209,6 +209,73 @@ a:focus-visible {
     color: #ffffff;
 }
 
+/* 우측 상단 고정(fixed) 원형 계정 아이콘 */
+.floating-account-corner {
+    position: fixed;
+    top: 18px;
+    right: 20px;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+}
+
+.account-icon-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.75);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+    overflow: hidden;
+    transform: scale(1);
+    transform-origin: center center;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    transition: transform var(--dur-ui-zoom) var(--ease-smooth-zoom), border-color 240ms ease, background-color 240ms ease, box-shadow 240ms ease;
+}
+
+.account-icon-btn:hover {
+    border-color: var(--accent-crimson);
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 6px 20px rgba(225, 29, 72, 0.18);
+    transform: scale(1.07);
+}
+
+.account-icon-btn.logged-in {
+    border-color: var(--accent-crimson);
+    background: var(--accent-crimson);
+    color: #ffffff;
+}
+
+.account-icon-btn.logged-in:hover {
+    background: var(--accent-crimson-hover);
+    border-color: var(--accent-crimson-hover);
+}
+
+.account-icon-avatar {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    display: block;
+}
+
+.account-icon-initial {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1;
+    user-select: none;
+}
+
 .user-chip {
     display: inline-flex;
     align-items: center;
@@ -1294,6 +1361,20 @@ select.field-control option {
     gap: 8px;
 }
 
+.account-summary-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.btn-logout-inline {
+    min-height: 34px;
+    padding: 5px 12px;
+    font-size: 0.82rem;
+}
+
 .account-email {
     font-weight: 700;
     font-size: 0.95rem;
@@ -1985,7 +2066,22 @@ select.field-control option {
     }
 }
 
+@media (max-width: 1520px) {
+    .top-header {
+        padding-right: 72px;
+    }
+}
+
 @media (max-width: 640px) {
+    .floating-account-corner {
+        top: 14px;
+        right: 14px;
+    }
+
+    .top-header {
+        padding-right: 64px;
+    }
+
     .page-shell {
         padding: 16px 14px 48px;
     }

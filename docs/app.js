@@ -194,6 +194,7 @@
         // 계정 관리 모달
         accountModal: document.getElementById('accountModal'),
         closeAccountModalBtn: document.getElementById('closeAccountModalBtn'),
+        accountLogoutBtn: document.getElementById('accountLogoutBtn'),
         accountEmailText: document.getElementById('accountEmailText'),
         accountBadgesRow: document.getElementById('accountBadgesRow'),
         accountAlertBox: document.getElementById('accountAlertBox'),
@@ -283,27 +284,33 @@
     // 인증 상태 관리
     // -------------------------
 
+    const USER_SILHOUETTE_SVG = `
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+    `;
+
     function renderAuthHeader() {
+        if (!els.authActionArea) return;
         if (state.currentUser) {
             const name = state.currentUser.display_name || state.currentUser.email;
             const initial = (name || 'U').slice(0, 1).toUpperCase();
-            const avatarHtml = state.currentUser.avatar_url
-                ? `<img class="user-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
-                : `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            const avatarInner = state.currentUser.avatar_url
+                ? `<img class="account-icon-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
+                : `<span class="account-icon-initial" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            const label = `${name} (${state.currentUser.email}) · 계정 및 취향 설정`;
             els.authActionArea.innerHTML = `
-                <button type="button" id="openAccountModalBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 · 취향 설정 열기)">
-                    ${avatarHtml}
-                    <span class="user-chip-name">${escapeHtml(name)}</span>
-                    <span class="user-chip-divider" aria-hidden="true"></span>
-                    <span class="user-chip-action">계정 · 취향 설정</span>
+                <button type="button" id="openAccountModalBtn" class="account-icon-btn logged-in" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+                    ${avatarInner}
                 </button>
-                <button type="button" id="logoutBtn" class="btn">로그아웃</button>
             `;
             document.getElementById('openAccountModalBtn').addEventListener('click', () => openAccountModal());
-            document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         } else {
             els.authActionArea.innerHTML = `
-                <button type="button" id="openAuthModalBtn" class="btn btn-primary">로그인 / 회원가입</button>
+                <button type="button" id="openAuthModalBtn" class="account-icon-btn guest" aria-label="로그인 / 회원가입" title="로그인 / 회원가입">
+                    ${USER_SILHOUETTE_SVG}
+                </button>
             `;
             document.getElementById('openAuthModalBtn').addEventListener('click', openAuthModal);
         }
@@ -478,6 +485,9 @@
         localStorage.removeItem(STORAGE_AUTH_TOKEN);
         if (window.google && google.accounts && google.accounts.id) {
             google.accounts.id.disableAutoSelect();
+        }
+        if (els.accountModal) {
+            els.accountModal.classList.remove('open');
         }
         renderAuthHeader();
         await loadPreferences();
@@ -661,7 +671,10 @@
         const modeLabel = TASTE_MODE_LABELS[p.taste_mode] || TASTE_MODE_LABELS.balanced;
 
         const activeCount = prefNames.length + exclNames.length + ottNames.length + langNames.length + (p.min_rating > 0 ? 1 : 0);
-        els.prefCountBadge.textContent = activeCount > 0 ? `${activeCount}개 적용` : '기본';
+        if (els.prefCountBadge) {
+            els.prefCountBadge.textContent = activeCount > 0 ? `${activeCount}개 적용` : '기본';
+        }
+        if (!els.tasteSummaryContent) return;
 
         const pills = [`<span class="taste-pill">${escapeHtml(modeLabel)}</span>`];
         if (ottNames.length > 0) {
@@ -785,15 +798,19 @@
     async function checkHealth() {
         try {
             const data = await apiFetch('/api/health');
-            els.serverToggleBtn.classList.remove('offline');
-            els.serverToggleBtn.classList.add('online');
+            if (els.serverToggleBtn) {
+                els.serverToggleBtn.classList.remove('offline');
+                els.serverToggleBtn.classList.add('online');
+            }
             const dc = data.datacenter || {};
             const usage = dc.api_usage || {};
             const bySvc = usage.by_service || {};
             const ms = dc.media_storage || {};
             const savingsPct = usage.savings_rate_pct || 0;
 
-            els.serverStatusText.textContent = `Docker 연결됨 · API 캐시 절감 ${savingsPct}%`;
+            if (els.serverStatusText) {
+                els.serverStatusText.textContent = `Docker 연결됨 · API 캐시 절감 ${savingsPct}%`;
+            }
             els.cacheMetricsGrid.innerHTML = `
                 <div class="metric-box">
                     <div class="metric-label">전체 API · 이미지 캐시 절감률</div>
@@ -822,9 +839,13 @@
             `;
             return true;
         } catch (err) {
-            els.serverToggleBtn.classList.remove('online');
-            els.serverToggleBtn.classList.add('offline');
-            els.serverStatusText.textContent = 'Docker 서버 연결 필요 (클릭하여 주소 설정)';
+            if (els.serverToggleBtn) {
+                els.serverToggleBtn.classList.remove('online');
+                els.serverToggleBtn.classList.add('offline');
+            }
+            if (els.serverStatusText) {
+                els.serverStatusText.textContent = 'Docker 서버 연결 필요 (클릭하여 주소 설정)';
+            }
             return false;
         }
     }
@@ -2041,10 +2062,12 @@
     // 이벤트 바인딩
     // -------------------------
 
-    els.serverToggleBtn.addEventListener('click', () => {
-        const isOpen = els.serverPanel.classList.toggle('open');
-        els.serverToggleBtn.setAttribute('aria-expanded', String(isOpen));
-    });
+    if (els.serverToggleBtn) {
+        els.serverToggleBtn.addEventListener('click', () => {
+            const isOpen = els.serverPanel.classList.toggle('open');
+            els.serverToggleBtn.setAttribute('aria-expanded', String(isOpen));
+        });
+    }
 
     els.saveApiBtn.addEventListener('click', async () => {
         const val = els.apiBaseInput.value.trim().replace(/\/+$/, '');
@@ -2113,7 +2136,9 @@
     });
 
     // 통합 계정·취향 설정 컨트롤 이벤트
-    els.bannerOpenPrefBtn.addEventListener('click', () => openAccountModal({ scrollToPrefs: true }));
+    if (els.bannerOpenPrefBtn) {
+        els.bannerOpenPrefBtn.addEventListener('click', () => openAccountModal({ scrollToPrefs: true }));
+    }
 
     els.prefOttChips.addEventListener('click', (e) => {
         const btn = e.target.closest('.chip');
@@ -2423,6 +2448,9 @@
 
     // 계정 관리 모달 이벤트
     els.closeAccountModalBtn.addEventListener('click', () => els.accountModal.classList.remove('open'));
+    if (els.accountLogoutBtn) {
+        els.accountLogoutBtn.addEventListener('click', handleLogout);
+    }
 
     els.accountVisibilityChips.addEventListener('click', async (e) => {
         const chip = e.target.closest('.chip');
