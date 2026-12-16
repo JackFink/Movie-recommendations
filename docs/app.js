@@ -183,6 +183,28 @@
         authAlertBox: document.getElementById('authAlertBox'),
         authSubmitBtn: document.getElementById('authSubmitBtn'),
 
+        // 계정 관리 모달
+        accountModal: document.getElementById('accountModal'),
+        closeAccountModalBtn: document.getElementById('closeAccountModalBtn'),
+        accountEmailText: document.getElementById('accountEmailText'),
+        accountBadgesRow: document.getElementById('accountBadgesRow'),
+        accountAlertBox: document.getElementById('accountAlertBox'),
+        accountProfileForm: document.getElementById('accountProfileForm'),
+        accountNicknameInput: document.getElementById('accountNicknameInput'),
+        saveProfileBtn: document.getElementById('saveProfileBtn'),
+        accountPwHeading: document.getElementById('accountPwHeading'),
+        accountPwHint: document.getElementById('accountPwHint'),
+        accountPasswordForm: document.getElementById('accountPasswordForm'),
+        currentPwWrap: document.getElementById('currentPwWrap'),
+        currentPasswordInput: document.getElementById('currentPasswordInput'),
+        newPasswordInput: document.getElementById('newPasswordInput'),
+        confirmNewPasswordInput: document.getElementById('confirmNewPasswordInput'),
+        savePasswordBtn: document.getElementById('savePasswordBtn'),
+        accountDeleteForm: document.getElementById('accountDeleteForm'),
+        deleteConfirmLabel: document.getElementById('deleteConfirmLabel'),
+        deleteConfirmInput: document.getElementById('deleteConfirmInput'),
+        deleteAccountBtn: document.getElementById('deleteAccountBtn'),
+
         // 영상 재생 모달
         videoModal: document.getElementById('videoModal'),
         videoModalTitle: document.getElementById('videoModalTitle'),
@@ -246,12 +268,15 @@
                 ? `<img class="user-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
                 : `<span class="user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
             els.authActionArea.innerHTML = `
-                <span class="user-chip" title="${escapeHtml(state.currentUser.email)}">
+                <button type="button" id="userChipBtn" class="user-chip" title="${escapeHtml(state.currentUser.email)} (계정 관리 열기)">
                     ${avatarHtml}
                     <span>${escapeHtml(name)}</span>
-                </span>
+                </button>
+                <button type="button" id="openAccountModalBtn" class="btn">계정 관리</button>
                 <button type="button" id="logoutBtn" class="btn">로그아웃</button>
             `;
+            document.getElementById('userChipBtn').addEventListener('click', openAccountModal);
+            document.getElementById('openAccountModalBtn').addEventListener('click', openAccountModal);
             document.getElementById('logoutBtn').addEventListener('click', handleLogout);
         } else {
             els.authActionArea.innerHTML = `
@@ -269,6 +294,65 @@
         }
         els.authAlertBox.className = `auth-alert ${kind}`;
         els.authAlertBox.textContent = message;
+    }
+
+    function setAccountAlert(message, kind = 'error') {
+        if (!message) {
+            els.accountAlertBox.className = 'auth-alert';
+            els.accountAlertBox.textContent = '';
+            return;
+        }
+        els.accountAlertBox.className = `auth-alert ${kind}`;
+        els.accountAlertBox.textContent = message;
+    }
+
+    function populateAccountModal() {
+        const u = state.currentUser;
+        if (!u) return;
+
+        els.accountEmailText.textContent = u.email || '';
+        const badges = [];
+        if (u.has_google) {
+            badges.push('<span class="account-badge">Google 계정 연동됨</span>');
+        }
+        if (u.has_password) {
+            badges.push('<span class="account-badge ok">이메일 비밀번호 설정됨</span>');
+        } else {
+            badges.push('<span class="account-badge">비밀번호 미설정 (Google 전용)</span>');
+        }
+        els.accountBadgesRow.innerHTML = badges.join('');
+
+        els.accountNicknameInput.value = u.display_name || '';
+        els.accountPasswordForm.reset();
+        els.accountDeleteForm.reset();
+
+        if (u.has_password) {
+            els.accountPwHeading.textContent = '비밀번호 변경';
+            els.accountPwHint.textContent = '기존 비밀번호를 확인한 뒤 새 비밀번호(8자 이상)로 변경합니다.';
+            els.currentPwWrap.style.display = 'flex';
+            els.deleteConfirmLabel.textContent = '본인 확인을 위해 현재 비밀번호를 입력해 주세요';
+            els.deleteConfirmInput.type = 'password';
+            els.deleteConfirmInput.placeholder = '현재 비밀번호 입력';
+            els.deleteConfirmInput.setAttribute('autocomplete', 'current-password');
+        } else {
+            els.accountPwHeading.textContent = '이메일 로그인용 비밀번호 설정';
+            els.accountPwHint.textContent = '비밀번호를 설정해 두면 Google 로그인과 이메일+비밀번호 로그인을 모두 사용할 수 있습니다.';
+            els.currentPwWrap.style.display = 'none';
+            els.deleteConfirmLabel.textContent = `본인 확인을 위해 가입 이메일(${u.email})을 그대로 입력해 주세요`;
+            els.deleteConfirmInput.type = 'email';
+            els.deleteConfirmInput.placeholder = u.email || '가입 이메일 주소 입력';
+            els.deleteConfirmInput.setAttribute('autocomplete', 'off');
+        }
+    }
+
+    function openAccountModal() {
+        if (!state.currentUser) {
+            openAuthModal();
+            return;
+        }
+        setAccountAlert('');
+        populateAccountModal();
+        els.accountModal.classList.add('open');
     }
 
     function switchAuthTab(mode) {
@@ -1619,6 +1703,138 @@
         }
     });
 
+    // 계정 관리 모달 이벤트
+    els.closeAccountModalBtn.addEventListener('click', () => els.accountModal.classList.remove('open'));
+
+    els.accountProfileForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const newName = els.accountNicknameInput.value.trim();
+        if (!newName || newName.length > 32) {
+            setAccountAlert('닉네임은 1자 이상 32자 이하로 입력해 주세요.');
+            return;
+        }
+        els.saveProfileBtn.disabled = true;
+        try {
+            const data = await apiFetch('/api/auth/profile', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ display_name: newName }),
+            });
+            state.currentUser = data.user;
+            if (data.token) {
+                state.authToken = data.token;
+                localStorage.setItem(STORAGE_AUTH_TOKEN, data.token);
+            }
+            renderAuthHeader();
+            populateAccountModal();
+            setAccountAlert(data.message || '닉네임이 변경되었습니다.', 'success');
+        } catch (err) {
+            setAccountAlert(err.message || '닉네임 변경에 실패했습니다.');
+        } finally {
+            els.saveProfileBtn.disabled = false;
+        }
+    });
+
+    els.accountPasswordForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.currentUser) return;
+
+        const hasPw = Boolean(state.currentUser.has_password);
+        const curPw = els.currentPasswordInput.value;
+        const newPw = els.newPasswordInput.value;
+        const confirmPw = els.confirmNewPasswordInput.value;
+
+        if (hasPw && !curPw) {
+            setAccountAlert('현재 비밀번호를 입력해 주세요.');
+            return;
+        }
+        if (!newPw || newPw.length < 8) {
+            setAccountAlert('새 비밀번호는 8자 이상으로 입력해 주세요.');
+            return;
+        }
+        if (newPw !== confirmPw) {
+            setAccountAlert('새 비밀번호와 비밀번호 확인이 일치하지 않습니다.');
+            return;
+        }
+
+        els.savePasswordBtn.disabled = true;
+        try {
+            const data = await apiFetch('/api/auth/password', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    current_password: curPw,
+                    new_password: newPw,
+                }),
+            });
+            state.currentUser = data.user;
+            populateAccountModal();
+            setAccountAlert(data.message || '비밀번호가 저장되었습니다.', 'success');
+        } catch (err) {
+            setAccountAlert(err.message || '비밀번호 저장에 실패했습니다.');
+        } finally {
+            els.savePasswordBtn.disabled = false;
+        }
+    });
+
+    els.accountDeleteForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.currentUser) return;
+
+        const hasPw = Boolean(state.currentUser.has_password);
+        const inputVal = els.deleteConfirmInput.value;
+        if (!inputVal.trim()) {
+            setAccountAlert(hasPw ? '현재 비밀번호를 입력해 주세요.' : '본인 확인용 가입 이메일 주소를 입력해 주세요.');
+            return;
+        }
+
+        const payload = hasPw
+            ? { password: inputVal }
+            : { confirm_email: inputVal.trim() };
+
+        els.deleteAccountBtn.disabled = true;
+        try {
+            await apiFetch('/api/auth/account', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+
+            state.authToken = '';
+            state.currentUser = null;
+            localStorage.removeItem(STORAGE_AUTH_TOKEN);
+            localStorage.removeItem(STORAGE_CLIENT_KEY);
+            state.clientId = getOrCreateClientId();
+
+            if (window.google && google.accounts && google.accounts.id) {
+                google.accounts.id.disableAutoSelect();
+            }
+
+            state.prefs = {
+                preferred_genres: [],
+                excluded_genres: [],
+                preferred_providers: [],
+                taste_mode: 'balanced',
+                min_rating: 0,
+                preferred_languages: [],
+                year_from: null,
+                year_to: null,
+                exclude_wishlist: true,
+                learned_genres: [],
+            };
+
+            els.accountModal.classList.remove('open');
+            renderAuthHeader();
+            await checkHealth();
+            await loadPreferences();
+            await refreshCurrentMainView();
+        } catch (err) {
+            setAccountAlert(err.message || '회원 탈퇴 처리에 실패했습니다.');
+        } finally {
+            els.deleteAccountBtn.disabled = false;
+        }
+    });
+
     // 메인 필터 & 카드 클릭 이벤트
     els.genreSelect.addEventListener('change', refreshCurrentMainView);
     els.applyFilterBtn.addEventListener('click', refreshCurrentMainView);
@@ -1662,7 +1878,7 @@
     });
 
     els.closeVideoModalBtn.addEventListener('click', closeVideoModal);
-    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal].forEach((m) => {
+    [els.videoModal, els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal].forEach((m) => {
         m.addEventListener('click', (e) => {
             if (e.target === m) {
                 if (m === els.videoModal) closeVideoModal();
@@ -1673,7 +1889,7 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeVideoModal();
-            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal].forEach((m) => m.classList.remove('open'));
+            [els.watchedModal, els.wishlistModal, els.prefModal, els.authModal, els.accountModal].forEach((m) => m.classList.remove('open'));
         }
     });
 

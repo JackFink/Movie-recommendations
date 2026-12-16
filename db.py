@@ -15,6 +15,29 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+AUTH_SCHEMA = "auth_schema"
+CACHE_SCHEMA = "cache_schema"
+
+AUTH_TABLES = (
+    "users",
+    "user_preferences",
+    "watched_movies",
+    "wishlist_movies",
+)
+
+CACHE_TABLES = (
+    "genres",
+    "movies",
+    "movie_genres",
+    "media_cache",
+    "ott_providers",
+    "movie_ott_providers",
+    "kr_theatrical_releases",
+    "api_query_cache",
+    "api_usage_stats",
+    "collector_status",
+)
+
 VALID_TASTE_MODES = ("balanced", "popular", "acclaimed", "hidden_gem", "latest")
 
 # TMDB watch_region=KR 실시간 검증 기반 주요 7대 구독형 OTT
@@ -48,8 +71,11 @@ def _sqlite_path():
 @contextmanager
 def get_conn():
     if is_sqlite():
-        conn = sqlite3.connect(_sqlite_path())
+        base_path = _sqlite_path()
+        conn = sqlite3.connect(base_path)
         conn.row_factory = sqlite3.Row
+        conn.execute(f"ATTACH DATABASE ? AS {AUTH_SCHEMA}", (f"{base_path}.{AUTH_SCHEMA}",))
+        conn.execute(f"ATTACH DATABASE ? AS {CACHE_SCHEMA}", (f"{base_path}.{CACHE_SCHEMA}",))
         try:
             yield conn
             conn.commit()
@@ -61,7 +87,11 @@ def get_conn():
     else:
         if psycopg is None:
             raise RuntimeError("psycopg 패키지가 설치되지 않았습니다.")
-        conn = psycopg.connect(get_database_url(), row_factory=dict_row)
+        conn = psycopg.connect(
+            get_database_url(),
+            options=f"-c search_path={AUTH_SCHEMA},{CACHE_SCHEMA},public",
+            row_factory=dict_row,
+        )
         try:
             yield conn
             conn.commit()
@@ -80,12 +110,59 @@ def _now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _create_index_sql(schema_name, index_name, table_name, columns_expr):
+    if is_sqlite():
+        return f"CREATE INDEX IF NOT EXISTS {schema_name}.{index_name} ON {table_name} ({columns_expr})"
+    return f"CREATE INDEX IF NOT EXISTS {index_name} ON {schema_name}.{table_name} ({columns_expr})"
+
+
+def _migrate_public_tables_to_schemas(cur):
+    """기존 public 스키마 테이블을 데이터 손실 없이 auth_schema / cache_schema로 자동 이관합니다."""
+    cur.execute(f"CREATE SCHEMA IF NOT EXISTS {AUTH_SCHEMA}")
+    cur.execute(f"CREATE SCHEMA IF NOT EXISTS {CACHE_SCHEMA}")
+
+    migration_plan = [(AUTH_SCHEMA, AUTH_TABLES), (CACHE_SCHEMA, CACHE_TABLES)]
+    for target_schema, tables in migration_plan:
+        for tbl in tables:
+            cur.execute(
+                """
+                SELECT
+                    EXISTS (
+                        SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = %s
+                    ) AS in_public,
+                    EXISTS (
+                        SELECT 1 FROM pg_tables WHERE schemaname = %s AND tablename = %s
+                    ) AS in_target
+                """,
+                (tbl, target_schema, tbl),
+            )
+            row = cur.fetchone()
+            if row and row["in_public"] and not row["in_target"]:
+                logger.info("기존 public.%s 테이블을 %s.%s 로 무손실 이관합니다.", tbl, target_schema, tbl)
+                cur.execute(f"ALTER TABLE public.{tbl} SET SCHEMA {target_schema}")
+
+
+def _seed_default_otts(cur, now_iso):
+    p = _ph()
+    ott_seed_sql = f"""
+        INSERT INTO {CACHE_SCHEMA}.ott_providers (id, name, logo_path, priority, updated_at)
+        VALUES ({p}, {p}, {p}, {p}, {p})
+        ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            logo_path = COALESCE(NULLIF(ott_providers.logo_path, ''), EXCLUDED.logo_path),
+            priority = EXCLUDED.priority
+    """
+    for ott in KR_MAJOR_OTTS:
+        cur.execute(ott_seed_sql, (ott["id"], ott["name"], ott["logo_path"], ott["priority"], now_iso))
+
+
 def init_db():
-    """데이터센터 전체 테이블 스키마와 인덱스를 무중단 초기화합니다."""
+    """auth_schema(회원·개인화)와 cache_schema(영화·미디어·쿼리 캐시)를 분리 초기화합니다."""
     user_id_col = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite() else "SERIAL PRIMARY KEY"
     statements = [
+        # --- auth_schema: 회원 계정 및 개인화 데이터 ---
         f"""
-        CREATE TABLE IF NOT EXISTS users (
+        CREATE TABLE IF NOT EXISTS {AUTH_SCHEMA}.users (
             id {user_id_col},
             email TEXT UNIQUE NOT NULL,
             password_hash TEXT,
@@ -95,16 +172,55 @@ def init_db():
             created_at TEXT NOT NULL
         )
         """,
-        "CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)",
-        """
-        CREATE TABLE IF NOT EXISTS genres (
+        _create_index_sql(AUTH_SCHEMA, "idx_users_email", "users", "email"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {AUTH_SCHEMA}.watched_movies (
+            client_id TEXT NOT NULL,
+            movie_id INTEGER NOT NULL,
+            movie_title TEXT,
+            poster_path TEXT,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (client_id, movie_id)
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS {AUTH_SCHEMA}.wishlist_movies (
+            owner_key TEXT NOT NULL,
+            movie_id INTEGER NOT NULL,
+            movie_title TEXT,
+            poster_path TEXT,
+            release_date TEXT,
+            vote_average REAL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (owner_key, movie_id)
+        )
+        """,
+        _create_index_sql(AUTH_SCHEMA, "idx_wishlist_owner", "wishlist_movies", "owner_key"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {AUTH_SCHEMA}.user_preferences (
+            owner_key TEXT PRIMARY KEY,
+            preferred_genres_json TEXT NOT NULL DEFAULT '[]',
+            excluded_genres_json TEXT NOT NULL DEFAULT '[]',
+            preferred_providers_json TEXT NOT NULL DEFAULT '[]',
+            taste_mode TEXT NOT NULL DEFAULT 'balanced',
+            min_rating REAL NOT NULL DEFAULT 0,
+            preferred_languages_json TEXT NOT NULL DEFAULT '[]',
+            year_from INTEGER,
+            year_to INTEGER,
+            exclude_wishlist INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        # --- cache_schema: 영화 · 개봉일 · OTT · 미디어 · API 캐시 ---
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.genres (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS movies (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.movies (
             id INTEGER PRIMARY KEY,
             title TEXT NOT NULL,
             original_title TEXT,
@@ -121,18 +237,18 @@ def init_db():
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS movie_genres (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.movie_genres (
             movie_id INTEGER NOT NULL,
             genre_id INTEGER NOT NULL,
             PRIMARY KEY (movie_id, genre_id)
         )
         """,
-        "CREATE INDEX IF NOT EXISTS idx_movies_popularity ON movies (popularity DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_movies_release_year ON movies (release_year)",
-        "CREATE INDEX IF NOT EXISTS idx_movie_genres_genre_id ON movie_genres (genre_id)",
-        """
-        CREATE TABLE IF NOT EXISTS media_cache (
+        _create_index_sql(CACHE_SCHEMA, "idx_movies_popularity", "movies", "popularity DESC"),
+        _create_index_sql(CACHE_SCHEMA, "idx_movies_release_year", "movies", "release_year"),
+        _create_index_sql(CACHE_SCHEMA, "idx_movie_genres_genre_id", "movie_genres", "genre_id"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.media_cache (
             movie_id INTEGER PRIMARY KEY,
             trailer_id TEXT,
             trailer_title TEXT,
@@ -145,46 +261,8 @@ def init_db():
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS watched_movies (
-            client_id TEXT NOT NULL,
-            movie_id INTEGER NOT NULL,
-            movie_title TEXT,
-            poster_path TEXT,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (client_id, movie_id)
-        )
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS wishlist_movies (
-            owner_key TEXT NOT NULL,
-            movie_id INTEGER NOT NULL,
-            movie_title TEXT,
-            poster_path TEXT,
-            release_date TEXT,
-            vote_average REAL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (owner_key, movie_id)
-        )
-        """,
-        "CREATE INDEX IF NOT EXISTS idx_wishlist_owner ON wishlist_movies (owner_key)",
-        """
-        CREATE TABLE IF NOT EXISTS user_preferences (
-            owner_key TEXT PRIMARY KEY,
-            preferred_genres_json TEXT NOT NULL DEFAULT '[]',
-            excluded_genres_json TEXT NOT NULL DEFAULT '[]',
-            preferred_providers_json TEXT NOT NULL DEFAULT '[]',
-            taste_mode TEXT NOT NULL DEFAULT 'balanced',
-            min_rating REAL NOT NULL DEFAULT 0,
-            preferred_languages_json TEXT NOT NULL DEFAULT '[]',
-            year_from INTEGER,
-            year_to INTEGER,
-            exclude_wishlist INTEGER NOT NULL DEFAULT 1,
-            updated_at TEXT NOT NULL
-        )
-        """,
-        """
-        CREATE TABLE IF NOT EXISTS ott_providers (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.ott_providers (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
             logo_path TEXT,
@@ -192,8 +270,8 @@ def init_db():
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS movie_ott_providers (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.movie_ott_providers (
             movie_id INTEGER NOT NULL,
             provider_id INTEGER NOT NULL,
             monetization_type TEXT NOT NULL DEFAULT 'flatrate',
@@ -202,9 +280,9 @@ def init_db():
             PRIMARY KEY (movie_id, provider_id)
         )
         """,
-        "CREATE INDEX IF NOT EXISTS idx_movie_ott_provider ON movie_ott_providers (provider_id, rank_order)",
-        """
-        CREATE TABLE IF NOT EXISTS api_query_cache (
+        _create_index_sql(CACHE_SCHEMA, "idx_movie_ott_provider", "movie_ott_providers", "provider_id, rank_order"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.api_query_cache (
             cache_key TEXT PRIMARY KEY,
             category TEXT NOT NULL,
             payload_json TEXT NOT NULL,
@@ -212,16 +290,16 @@ def init_db():
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS api_usage_stats (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.api_usage_stats (
             metric_key TEXT PRIMARY KEY,
             api_calls INTEGER NOT NULL DEFAULT 0,
             cache_hits INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT NOT NULL
         )
         """,
-        """
-        CREATE TABLE IF NOT EXISTS kr_theatrical_releases (
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.kr_theatrical_releases (
             movie_id INTEGER PRIMARY KEY,
             kr_release_date TEXT,
             release_type INTEGER,
@@ -231,9 +309,9 @@ def init_db():
             updated_at TEXT NOT NULL
         )
         """,
-        "CREATE INDEX IF NOT EXISTS idx_kr_theatrical_date ON kr_theatrical_releases (kr_release_date)",
-        """
-        CREATE TABLE IF NOT EXISTS collector_status (
+        _create_index_sql(CACHE_SCHEMA, "idx_kr_theatrical_date", "kr_theatrical_releases", "kr_release_date"),
+        f"""
+        CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.collector_status (
             id INTEGER PRIMARY KEY,
             last_run_at TEXT,
             movies_synced INTEGER NOT NULL DEFAULT 0,
@@ -242,45 +320,62 @@ def init_db():
         """,
     ]
 
-    p = _ph()
     now = _now_iso()
     with get_conn() as conn:
         cur = conn.cursor()
+        if not is_sqlite():
+            _migrate_public_tables_to_schemas(cur)
+
         for stmt in statements:
             cur.execute(stmt)
 
-        # 무중단 컬럼 추가 마이그레이션
+        # 무중단 컬럼 보강 마이그레이션
         if is_sqlite():
-            cur.execute("PRAGMA table_info(movies)")
+            cur.execute(f"PRAGMA {CACHE_SCHEMA}.table_info(movies)")
             m_cols = {dict(r)["name"] for r in cur.fetchall()}
             if "original_language" not in m_cols:
-                cur.execute("ALTER TABLE movies ADD COLUMN original_language TEXT")
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN original_language TEXT")
 
-            cur.execute("PRAGMA table_info(user_preferences)")
+            cur.execute(f"PRAGMA {AUTH_SCHEMA}.table_info(user_preferences)")
             p_cols = {dict(r)["name"] for r in cur.fetchall()}
             if "preferred_providers_json" not in p_cols:
                 cur.execute(
-                    "ALTER TABLE user_preferences ADD COLUMN preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
+                    f"ALTER TABLE {AUTH_SCHEMA}.user_preferences ADD COLUMN preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
                 )
         else:
-            cur.execute("ALTER TABLE movies ADD COLUMN IF NOT EXISTS original_language TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
-                "ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
+                f"ALTER TABLE {AUTH_SCHEMA}.user_preferences ADD COLUMN IF NOT EXISTS preferred_providers_json TEXT NOT NULL DEFAULT '[]'"
             )
 
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_movies_lang ON movies (original_language)")
+        cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
+        _seed_default_otts(cur, now)
 
-        # 한국 주요 7대 OTT 기본 시드 보장
-        ott_seed_sql = f"""
-            INSERT INTO ott_providers (id, name, logo_path, priority, updated_at)
-            VALUES ({p}, {p}, {p}, {p}, {p})
-            ON CONFLICT (id) DO UPDATE SET
-                name = EXCLUDED.name,
-                logo_path = COALESCE(NULLIF(ott_providers.logo_path, ''), EXCLUDED.logo_path),
-                priority = EXCLUDED.priority
-        """
-        for ott in KR_MAJOR_OTTS:
-            cur.execute(ott_seed_sql, (ott["id"], ott["name"], ott["logo_path"], ott["priority"], now))
+
+def clear_movie_cache_only():
+    """auth_schema의 회원·취향·시청·찜 데이터는 100% 보존하고 cache_schema의 캐시 데이터만 초기화합니다."""
+    now = _now_iso()
+    wipe_targets = (
+        "api_query_cache",
+        "media_cache",
+        "kr_theatrical_releases",
+        "movie_ott_providers",
+        "movie_genres",
+        "movies",
+        "collector_status",
+    )
+    with get_conn() as conn:
+        cur = conn.cursor()
+        for tbl in wipe_targets:
+            cur.execute(f"DELETE FROM {CACHE_SCHEMA}.{tbl}")
+        _seed_default_otts(cur, now)
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {AUTH_SCHEMA}.users")
+        users_preserved = int(cur.fetchone()["cnt"])
+    return {
+        "cleared_schema": CACHE_SCHEMA,
+        "preserved_schema": AUTH_SCHEMA,
+        "users_preserved": users_preserved,
+    }
 
 
 # -------------------------
@@ -293,7 +388,7 @@ def get_query_cache(cache_key):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            f"SELECT payload_json, expires_at FROM api_query_cache WHERE cache_key = {p}",
+            f"SELECT payload_json, expires_at FROM {CACHE_SCHEMA}.api_query_cache WHERE cache_key = {p}",
             (str(cache_key),),
         )
         row = cur.fetchone()
@@ -312,7 +407,7 @@ def set_query_cache(cache_key, category, payload, ttl_seconds=43200):
     now = _now_iso()
     exp = time.time() + float(ttl_seconds)
     sql = f"""
-        INSERT INTO api_query_cache (cache_key, category, payload_json, expires_at, updated_at)
+        INSERT INTO {CACHE_SCHEMA}.api_query_cache (cache_key, category, payload_json, expires_at, updated_at)
         VALUES ({p}, {p}, {p}, {p}, {p})
         ON CONFLICT (cache_key) DO UPDATE SET
             category = EXCLUDED.category,
@@ -333,7 +428,7 @@ def record_api_metric(metric_key, hit=False):
         call_inc = 0 if hit else 1
         hit_inc = 1 if hit else 0
         sql = f"""
-            INSERT INTO api_usage_stats (metric_key, api_calls, cache_hits, updated_at)
+            INSERT INTO {CACHE_SCHEMA}.api_usage_stats (metric_key, api_calls, cache_hits, updated_at)
             VALUES ({p}, {p}, {p}, {p})
             ON CONFLICT (metric_key) DO UPDATE SET
                 api_calls = api_usage_stats.api_calls + {call_inc},
@@ -355,7 +450,7 @@ def get_api_usage_stats():
     }
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT metric_key, api_calls, cache_hits FROM api_usage_stats")
+        cur.execute(f"SELECT metric_key, api_calls, cache_hits FROM {CACHE_SCHEMA}.api_usage_stats")
         for r in cur.fetchall():
             mk = r["metric_key"]
             by_key[mk] = {
@@ -394,7 +489,7 @@ def upsert_ott_provider_logos(tmdb_providers):
             logo = item.get("logo_path")
             if pid in known_ids and logo:
                 cur.execute(
-                    f"UPDATE ott_providers SET logo_path = {p}, updated_at = {p} WHERE id = {p}",
+                    f"UPDATE {CACHE_SCHEMA}.ott_providers SET logo_path = {p}, updated_at = {p} WHERE id = {p}",
                     (logo, now, int(pid)),
                 )
                 updated += 1
@@ -405,15 +500,15 @@ def fetch_ott_providers():
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            """
+            f"""
             SELECT
                 op.id,
                 op.name,
                 op.logo_path,
                 op.priority,
                 COUNT(mop.movie_id) AS cached_movies_count
-            FROM ott_providers op
-            LEFT JOIN movie_ott_providers mop ON mop.provider_id = op.id
+            FROM {CACHE_SCHEMA}.ott_providers op
+            LEFT JOIN {CACHE_SCHEMA}.movie_ott_providers mop ON mop.provider_id = op.id
             GROUP BY op.id, op.name, op.logo_path, op.priority
             ORDER BY op.priority ASC
             """
@@ -428,7 +523,7 @@ def upsert_movie_ott_links(provider_id, movies, start_rank=1):
     now = _now_iso()
     pid = int(provider_id)
     sql = f"""
-        INSERT INTO movie_ott_providers (movie_id, provider_id, monetization_type, rank_order, updated_at)
+        INSERT INTO {CACHE_SCHEMA}.movie_ott_providers (movie_id, provider_id, monetization_type, rank_order, updated_at)
         VALUES ({p}, {p}, 'flatrate', {p}, {p})
         ON CONFLICT (movie_id, provider_id) DO UPDATE SET
             rank_order = EXCLUDED.rank_order,
@@ -459,8 +554,8 @@ def get_ott_map_for_movies(movie_ids):
             op.name,
             op.logo_path,
             op.priority
-        FROM movie_ott_providers mop
-        INNER JOIN ott_providers op ON op.id = mop.provider_id
+        FROM {CACHE_SCHEMA}.movie_ott_providers mop
+        INNER JOIN {CACHE_SCHEMA}.ott_providers op ON op.id = mop.provider_id
         WHERE mop.movie_id IN ({placeholders})
         ORDER BY op.priority ASC
     """
@@ -487,7 +582,7 @@ def query_ott_popular_movies(provider_id, owner_key=None, exclude_watched=True, 
 
     if exclude_watched and owner_key:
         wheres.append(
-            f"m.id NOT IN (SELECT movie_id FROM watched_movies WHERE client_id = {p})"
+            f"m.id NOT IN (SELECT movie_id FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p})"
         )
         params.append(str(owner_key))
 
@@ -502,9 +597,9 @@ def query_ott_popular_movies(provider_id, owner_key=None, exclude_watched=True, 
             mop.rank_order,
             mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
             mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
-        FROM movie_ott_providers mop
-        INNER JOIN movies m ON m.id = mop.movie_id
-        LEFT JOIN media_cache mc ON mc.movie_id = m.id
+        FROM {CACHE_SCHEMA}.movie_ott_providers mop
+        INNER JOIN {CACHE_SCHEMA}.movies m ON m.id = mop.movie_id
+        LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = m.id
         WHERE {where_sql}
         ORDER BY mop.rank_order ASC, m.popularity DESC
         LIMIT {p}
@@ -533,7 +628,7 @@ def seed_preliminary_kr_dates(movies):
     p = _ph()
     now = _now_iso()
     sql = f"""
-        INSERT INTO kr_theatrical_releases (
+        INSERT INTO {CACHE_SCHEMA}.kr_theatrical_releases (
             movie_id, kr_release_date, release_type, certification, release_note, checked, updated_at
         )
         VALUES ({p}, {p}, 3, '', '', 0, {p})
@@ -568,7 +663,7 @@ def save_kr_theatrical_release(movie_id, info):
     note = (info or {}).get("release_note") or ""
 
     sql = f"""
-        INSERT INTO kr_theatrical_releases (
+        INSERT INTO {CACHE_SCHEMA}.kr_theatrical_releases (
             movie_id, kr_release_date, release_type, certification, release_note, checked, updated_at
         )
         VALUES ({p}, {p}, {p}, {p}, {p}, 1, {p})
@@ -593,7 +688,7 @@ def get_kr_theatrical_map(movie_ids):
     placeholders = ", ".join([p] * len(clean_ids))
     sql = f"""
         SELECT movie_id, kr_release_date, release_type, certification, release_note, checked
-        FROM kr_theatrical_releases
+        FROM {CACHE_SCHEMA}.kr_theatrical_releases
         WHERE movie_id IN ({placeholders})
     """
     result = {}
@@ -615,8 +710,8 @@ def query_upcoming_movies(
 ):
     p = _ph()
     joins = [
-        "INNER JOIN kr_theatrical_releases kr ON kr.movie_id = m.id",
-        "LEFT JOIN media_cache mc ON mc.movie_id = m.id",
+        f"INNER JOIN {CACHE_SCHEMA}.kr_theatrical_releases kr ON kr.movie_id = m.id",
+        f"LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = m.id",
     ]
     wheres = [
         "kr.kr_release_date IS NOT NULL",
@@ -625,13 +720,13 @@ def query_upcoming_movies(
     params = [str(today_iso)]
 
     if genre_id and str(genre_id) != "all":
-        joins.append("INNER JOIN movie_genres mg ON mg.movie_id = m.id")
+        joins.append(f"INNER JOIN {CACHE_SCHEMA}.movie_genres mg ON mg.movie_id = m.id")
         wheres.append(f"mg.genre_id = {p}")
         params.append(int(genre_id))
 
     if exclude_watched and owner_key:
         wheres.append(
-            f"m.id NOT IN (SELECT movie_id FROM watched_movies WHERE client_id = {p})"
+            f"m.id NOT IN (SELECT movie_id FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p})"
         )
         params.append(str(owner_key))
 
@@ -654,7 +749,7 @@ def query_upcoming_movies(
             kr.checked AS kr_checked,
             mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
             mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
-        FROM movies m
+        FROM {CACHE_SCHEMA}.movies m
         {join_sql}
         WHERE {where_sql}
         {order_sql}
@@ -674,7 +769,7 @@ def query_upcoming_movies(
 
 
 # -------------------------
-# 회원(Users) 관리 함수
+# 회원(Users) 조회 · 프로필 · 비밀번호 · 탈퇴 관리
 # -------------------------
 
 def get_user_by_email(email):
@@ -684,7 +779,7 @@ def get_user_by_email(email):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM users WHERE email = {p}", (norm_email,))
+        cur.execute(f"SELECT * FROM {AUTH_SCHEMA}.users WHERE email = {p}", (norm_email,))
         row = cur.fetchone()
         return dict(row) if row else None
 
@@ -693,7 +788,7 @@ def get_user_by_id(user_id):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM users WHERE id = {p}", (int(user_id),))
+        cur.execute(f"SELECT * FROM {AUTH_SCHEMA}.users WHERE id = {p}", (int(user_id),))
         row = cur.fetchone()
         return dict(row) if row else None
 
@@ -704,7 +799,7 @@ def get_user_by_google_sub(google_sub):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM users WHERE google_sub = {p}", (str(google_sub),))
+        cur.execute(f"SELECT * FROM {AUTH_SCHEMA}.users WHERE google_sub = {p}", (str(google_sub),))
         row = cur.fetchone()
         return dict(row) if row else None
 
@@ -717,14 +812,14 @@ def create_email_user(email, password_hash, display_name=None):
             raise ValueError("google_account_exists")
         raise ValueError("email_already_exists")
 
-    name = (display_name or "").strip() or norm_email.split("@")[0]
+    name = ((display_name or "").strip() or norm_email.split("@")[0])[:32]
     p = _ph()
     now = _now_iso()
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
             f"""
-            INSERT INTO users (email, password_hash, google_sub, display_name, avatar_url, created_at)
+            INSERT INTO {AUTH_SCHEMA}.users (email, password_hash, google_sub, display_name, avatar_url, created_at)
             VALUES ({p}, {p}, NULL, {p}, NULL, {p})
             """,
             (norm_email, password_hash, name, now),
@@ -735,7 +830,7 @@ def create_email_user(email, password_hash, display_name=None):
 def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
     norm_email = (email or "").strip().lower()
     sub = str(google_sub).strip()
-    name = (display_name or "").strip() or norm_email.split("@")[0]
+    name = ((display_name or "").strip() or norm_email.split("@")[0])[:32]
     p = _ph()
     now = _now_iso()
 
@@ -745,11 +840,11 @@ def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
             cur = conn.cursor()
             cur.execute(
                 f"""
-                UPDATE users
-                SET display_name = {p}, avatar_url = COALESCE({p}, avatar_url)
+                UPDATE {AUTH_SCHEMA}.users
+                SET avatar_url = COALESCE({p}, avatar_url)
                 WHERE id = {p}
                 """,
-                (name or by_sub["display_name"], avatar_url, by_sub["id"]),
+                (avatar_url, by_sub["id"]),
             )
         return get_user_by_id(by_sub["id"])
 
@@ -759,7 +854,7 @@ def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
             cur = conn.cursor()
             cur.execute(
                 f"""
-                UPDATE users
+                UPDATE {AUTH_SCHEMA}.users
                 SET google_sub = {p}, avatar_url = COALESCE({p}, avatar_url)
                 WHERE id = {p}
                 """,
@@ -771,12 +866,62 @@ def upsert_google_user(google_sub, email, display_name=None, avatar_url=None):
         cur = conn.cursor()
         cur.execute(
             f"""
-            INSERT INTO users (email, password_hash, google_sub, display_name, avatar_url, created_at)
+            INSERT INTO {AUTH_SCHEMA}.users (email, password_hash, google_sub, display_name, avatar_url, created_at)
             VALUES ({p}, NULL, {p}, {p}, {p}, {p})
             """,
             (norm_email, sub, name, avatar_url, now),
         )
     return get_user_by_google_sub(sub)
+
+
+def update_user_display_name(user_id, display_name):
+    cleaned = (display_name or "").strip()
+    if not cleaned or len(cleaned) > 32:
+        raise ValueError("invalid_display_name")
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"UPDATE {AUTH_SCHEMA}.users SET display_name = {p} WHERE id = {p}",
+            (cleaned, int(user_id)),
+        )
+    return get_user_by_id(user_id)
+
+
+def update_user_password_hash(user_id, password_hash):
+    if not password_hash:
+        raise ValueError("invalid_password_hash")
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            f"UPDATE {AUTH_SCHEMA}.users SET password_hash = {p} WHERE id = {p}",
+            (str(password_hash), int(user_id)),
+        )
+    return get_user_by_id(user_id)
+
+
+def delete_user_account_cascade(user_id):
+    """단일 트랜잭션으로 회원의 시청 완료·보고 싶은 영화·취향 설정·계정을 즉시 완전 삭제합니다."""
+    uid = int(user_id)
+    owner_key = f"user:{uid}"
+    p = _ph()
+    with get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (owner_key,))
+        watched_del = max(0, int(cur.rowcount or 0))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p}", (owner_key,))
+        wish_del = max(0, int(cur.rowcount or 0))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.user_preferences WHERE owner_key = {p}", (owner_key,))
+        pref_del = max(0, int(cur.rowcount or 0))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.users WHERE id = {p}", (uid,))
+        user_del = max(0, int(cur.rowcount or 0))
+    return {
+        "deleted": user_del > 0,
+        "watched_deleted": watched_del,
+        "wishlist_deleted": wish_del,
+        "preferences_deleted": pref_del,
+    }
 
 
 # -------------------------
@@ -804,7 +949,10 @@ def get_user_preferences(owner_key):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM user_preferences WHERE owner_key = {p}", (str(owner_key),))
+        cur.execute(
+            f"SELECT * FROM {AUTH_SCHEMA}.user_preferences WHERE owner_key = {p}",
+            (str(owner_key),),
+        )
         row = cur.fetchone()
     if not row:
         return default_preferences()
@@ -869,7 +1017,7 @@ def save_user_preferences(owner_key, prefs):
     p = _ph()
 
     sql = f"""
-        INSERT INTO user_preferences (
+        INSERT INTO {AUTH_SCHEMA}.user_preferences (
             owner_key, preferred_genres_json, excluded_genres_json, preferred_providers_json,
             taste_mode, min_rating, preferred_languages_json, year_from, year_to,
             exclude_wishlist, updated_at
@@ -932,7 +1080,7 @@ def upsert_genres(genres):
     p = _ph()
     now = _now_iso()
     sql = f"""
-        INSERT INTO genres (id, name, updated_at)
+        INSERT INTO {CACHE_SCHEMA}.genres (id, name, updated_at)
         VALUES ({p}, {p}, {p})
         ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
@@ -948,7 +1096,7 @@ def upsert_genres(genres):
 def fetch_genres():
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT id, name FROM genres ORDER BY name ASC")
+        cur.execute(f"SELECT id, name FROM {CACHE_SCHEMA}.genres ORDER BY name ASC")
         return [dict(row) for row in cur.fetchall()]
 
 
@@ -964,7 +1112,7 @@ def upsert_movies(movies):
     p = _ph()
     now = _now_iso()
     movie_sql = f"""
-        INSERT INTO movies (
+        INSERT INTO {CACHE_SCHEMA}.movies (
             id, title, original_title, original_language, overview, poster_path, backdrop_path,
             release_date, release_year, popularity, vote_average, vote_count,
             genre_ids_json, updated_at
@@ -990,7 +1138,7 @@ def upsert_movies(movies):
             updated_at = EXCLUDED.updated_at
     """
     mg_sql = f"""
-        INSERT INTO movie_genres (movie_id, genre_id)
+        INSERT INTO {CACHE_SCHEMA}.movie_genres (movie_id, genre_id)
         VALUES ({p}, {p})
         ON CONFLICT (movie_id, genre_id) DO NOTHING
     """
@@ -1041,7 +1189,7 @@ def search_movies_local(query, limit=20):
         SELECT
             id, title, original_title, original_language, overview, poster_path,
             release_date, release_year, popularity, vote_average, vote_count, genre_ids_json
-        FROM movies
+        FROM {CACHE_SCHEMA}.movies
         WHERE LOWER(title) LIKE {p} OR LOWER(original_title) LIKE {p}
         ORDER BY popularity DESC
         LIMIT {p}
@@ -1062,7 +1210,7 @@ def get_media_cache(movie_id):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT * FROM media_cache WHERE movie_id = {p}", (int(movie_id),))
+        cur.execute(f"SELECT * FROM {CACHE_SCHEMA}.media_cache WHERE movie_id = {p}", (int(movie_id),))
         row = cur.fetchone()
         return dict(row) if row else None
 
@@ -1074,7 +1222,7 @@ def save_trailer_cache(movie_id, trailer):
     t_title = trailer["title"] if trailer else None
     t_thumb = trailer["thumbnail"] if trailer else None
     sql = f"""
-        INSERT INTO media_cache (
+        INSERT INTO {CACHE_SCHEMA}.media_cache (
             movie_id, trailer_id, trailer_title, trailer_thumbnail, trailer_checked, updated_at
         )
         VALUES ({p}, {p}, {p}, {p}, 1, {p})
@@ -1097,7 +1245,7 @@ def save_ost_cache(movie_id, ost):
     o_title = ost["title"] if ost else None
     o_thumb = ost["thumbnail"] if ost else None
     sql = f"""
-        INSERT INTO media_cache (
+        INSERT INTO {CACHE_SCHEMA}.media_cache (
             movie_id, ost_id, ost_title, ost_thumbnail, ost_checked, updated_at
         )
         VALUES ({p}, {p}, {p}, {p}, 1, {p})
@@ -1123,7 +1271,10 @@ def get_watched_id_set(owner_key):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT movie_id FROM watched_movies WHERE client_id = {p}", (str(owner_key),))
+        cur.execute(
+            f"SELECT movie_id FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}",
+            (str(owner_key),),
+        )
         return {int(r["movie_id"]) for r in cur.fetchall()}
 
 
@@ -1133,7 +1284,10 @@ def get_wishlist_id_set(owner_key):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"SELECT movie_id FROM wishlist_movies WHERE owner_key = {p}", (str(owner_key),))
+        cur.execute(
+            f"SELECT movie_id FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p}",
+            (str(owner_key),),
+        )
         return {int(r["movie_id"]) for r in cur.fetchall()}
 
 
@@ -1150,14 +1304,14 @@ def add_watched_movies_batch(owner_key, items):
     p = _ph()
     now = _now_iso()
     insert_sql = f"""
-        INSERT INTO watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
+        INSERT INTO {AUTH_SCHEMA}.watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
         VALUES ({p}, {p}, {p}, {p}, {p})
         ON CONFLICT (client_id, movie_id) DO UPDATE SET
             movie_title = CASE WHEN EXCLUDED.movie_title <> '' THEN EXCLUDED.movie_title ELSE watched_movies.movie_title END,
             poster_path = COALESCE(EXCLUDED.poster_path, watched_movies.poster_path),
             created_at = EXCLUDED.created_at
     """
-    del_wish_sql = f"DELETE FROM wishlist_movies WHERE owner_key = {p} AND movie_id = {p}"
+    del_wish_sql = f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p} AND movie_id = {p}"
     added = 0
     with get_conn() as conn:
         cur = conn.cursor()
@@ -1179,7 +1333,7 @@ def remove_watched_movie(client_id, movie_id):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            f"DELETE FROM watched_movies WHERE client_id = {p} AND movie_id = {p}",
+            f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p} AND movie_id = {p}",
             (str(client_id), int(movie_id)),
         )
 
@@ -1188,7 +1342,7 @@ def clear_watched_movies(client_id):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"DELETE FROM watched_movies WHERE client_id = {p}", (str(client_id),))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (str(client_id),))
 
 
 def list_watched_movies(client_id):
@@ -1204,8 +1358,8 @@ def list_watched_movies(client_id):
                 m.release_date,
                 m.vote_average,
                 wm.created_at
-            FROM watched_movies wm
-            LEFT JOIN movies m ON m.id = wm.movie_id
+            FROM {AUTH_SCHEMA}.watched_movies wm
+            LEFT JOIN {CACHE_SCHEMA}.movies m ON m.id = wm.movie_id
             WHERE wm.client_id = {p}
             ORDER BY wm.created_at DESC
             """,
@@ -1235,7 +1389,7 @@ def add_wishlist_movies_batch(owner_key, items):
     p = _ph()
     now = _now_iso()
     sql = f"""
-        INSERT INTO wishlist_movies (
+        INSERT INTO {AUTH_SCHEMA}.wishlist_movies (
             owner_key, movie_id, movie_title, poster_path, release_date, vote_average, created_at
         )
         VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p})
@@ -1274,7 +1428,7 @@ def remove_wishlist_movie(owner_key, movie_id):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            f"DELETE FROM wishlist_movies WHERE owner_key = {p} AND movie_id = {p}",
+            f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p} AND movie_id = {p}",
             (str(owner_key), int(movie_id)),
         )
 
@@ -1283,7 +1437,7 @@ def clear_wishlist_movies(owner_key):
     p = _ph()
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute(f"DELETE FROM wishlist_movies WHERE owner_key = {p}", (str(owner_key),))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p}", (str(owner_key),))
 
 
 def list_wishlist_movies(owner_key):
@@ -1303,9 +1457,9 @@ def list_wishlist_movies(owner_key):
                 mc.trailer_title,
                 mc.trailer_thumbnail,
                 w.created_at
-            FROM wishlist_movies w
-            LEFT JOIN movies m ON m.id = w.movie_id
-            LEFT JOIN media_cache mc ON mc.movie_id = w.movie_id
+            FROM {AUTH_SCHEMA}.wishlist_movies w
+            LEFT JOIN {CACHE_SCHEMA}.movies m ON m.id = w.movie_id
+            LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = w.movie_id
             WHERE w.owner_key = {p}
             ORDER BY w.created_at DESC
             """,
@@ -1325,8 +1479,8 @@ def move_wishlist_to_watched(owner_key, movie_id):
             SELECT
                 COALESCE(NULLIF(w.movie_title, ''), m.title, '') AS title,
                 COALESCE(w.poster_path, m.poster_path) AS poster_path
-            FROM wishlist_movies w
-            LEFT JOIN movies m ON m.id = w.movie_id
+            FROM {AUTH_SCHEMA}.wishlist_movies w
+            LEFT JOIN {CACHE_SCHEMA}.movies m ON m.id = w.movie_id
             WHERE w.owner_key = {p} AND w.movie_id = {p}
             """,
             (str(owner_key), mid),
@@ -1337,7 +1491,7 @@ def move_wishlist_to_watched(owner_key, movie_id):
 
         cur.execute(
             f"""
-            INSERT INTO watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
+            INSERT INTO {AUTH_SCHEMA}.watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
             VALUES ({p}, {p}, {p}, {p}, {p})
             ON CONFLICT (client_id, movie_id) DO UPDATE SET
                 movie_title = CASE WHEN EXCLUDED.movie_title <> '' THEN EXCLUDED.movie_title ELSE watched_movies.movie_title END,
@@ -1347,7 +1501,7 @@ def move_wishlist_to_watched(owner_key, movie_id):
             (str(owner_key), mid, title, poster, now),
         )
         cur.execute(
-            f"DELETE FROM wishlist_movies WHERE owner_key = {p} AND movie_id = {p}",
+            f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p} AND movie_id = {p}",
             (str(owner_key), mid),
         )
     return True
@@ -1363,7 +1517,7 @@ def merge_watched_movies(anon_client_id, user_id):
     with get_conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            f"SELECT movie_id, movie_title, poster_path, created_at FROM watched_movies WHERE client_id = {p}",
+            f"SELECT movie_id, movie_title, poster_path, created_at FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}",
             (cid,),
         )
         rows = [dict(r) for r in cur.fetchall()]
@@ -1371,7 +1525,7 @@ def merge_watched_movies(anon_client_id, user_id):
             return 0
 
         insert_sql = f"""
-            INSERT INTO watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
+            INSERT INTO {AUTH_SCHEMA}.watched_movies (client_id, movie_id, movie_title, poster_path, created_at)
             VALUES ({p}, {p}, {p}, {p}, {p})
             ON CONFLICT (client_id, movie_id) DO NOTHING
         """
@@ -1380,7 +1534,7 @@ def merge_watched_movies(anon_client_id, user_id):
                 insert_sql,
                 (user_key, int(r["movie_id"]), r["movie_title"], r["poster_path"], r["created_at"]),
             )
-        cur.execute(f"DELETE FROM watched_movies WHERE client_id = {p}", (cid,))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (cid,))
     return len(rows)
 
 
@@ -1396,7 +1550,7 @@ def merge_wishlist_movies(anon_client_id, user_id):
         cur.execute(
             f"""
             SELECT movie_id, movie_title, poster_path, release_date, vote_average, created_at
-            FROM wishlist_movies
+            FROM {AUTH_SCHEMA}.wishlist_movies
             WHERE owner_key = {p}
             """,
             (cid,),
@@ -1405,11 +1559,11 @@ def merge_wishlist_movies(anon_client_id, user_id):
         if not rows:
             return 0
 
-        cur.execute(f"SELECT movie_id FROM watched_movies WHERE client_id = {p}", (user_key,))
+        cur.execute(f"SELECT movie_id FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p}", (user_key,))
         already_watched = {int(r["movie_id"]) for r in cur.fetchall()}
 
         insert_sql = f"""
-            INSERT INTO wishlist_movies (
+            INSERT INTO {AUTH_SCHEMA}.wishlist_movies (
                 owner_key, movie_id, movie_title, poster_path, release_date, vote_average, created_at
             )
             VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p})
@@ -1433,7 +1587,7 @@ def merge_wishlist_movies(anon_client_id, user_id):
                 ),
             )
             merged += 1
-        cur.execute(f"DELETE FROM wishlist_movies WHERE owner_key = {p}", (cid,))
+        cur.execute(f"DELETE FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p}", (cid,))
     return merged
 
 
@@ -1451,8 +1605,8 @@ def get_implicit_genre_weights(owner_key):
         cur.execute(
             f"""
             SELECT mg.genre_id, COUNT(*) AS cnt
-            FROM watched_movies wm
-            INNER JOIN movie_genres mg ON mg.movie_id = wm.movie_id
+            FROM {AUTH_SCHEMA}.watched_movies wm
+            INNER JOIN {CACHE_SCHEMA}.movie_genres mg ON mg.movie_id = wm.movie_id
             WHERE wm.client_id = {p}
             GROUP BY mg.genre_id
             """,
@@ -1465,8 +1619,8 @@ def get_implicit_genre_weights(owner_key):
         cur.execute(
             f"""
             SELECT mg.genre_id, COUNT(*) AS cnt
-            FROM wishlist_movies w
-            INNER JOIN movie_genres mg ON mg.movie_id = w.movie_id
+            FROM {AUTH_SCHEMA}.wishlist_movies w
+            INNER JOIN {CACHE_SCHEMA}.movie_genres mg ON mg.movie_id = w.movie_id
             WHERE w.owner_key = {p}
             GROUP BY mg.genre_id
             """,
@@ -1497,12 +1651,12 @@ def query_personalized_candidates(
     pool_limit=150,
 ):
     p = _ph()
-    joins = ["LEFT JOIN media_cache mc ON mc.movie_id = m.id"]
+    joins = [f"LEFT JOIN {CACHE_SCHEMA}.media_cache mc ON mc.movie_id = m.id"]
     wheres = []
     params = []
 
     if genre_id and str(genre_id) != "all":
-        joins.append("INNER JOIN movie_genres mg ON mg.movie_id = m.id")
+        joins.append(f"INNER JOIN {CACHE_SCHEMA}.movie_genres mg ON mg.movie_id = m.id")
         wheres.append(f"mg.genre_id = {p}")
         params.append(int(genre_id))
 
@@ -1511,7 +1665,7 @@ def query_personalized_candidates(
         if clean_prov:
             placeholders = ", ".join([p] * len(clean_prov))
             wheres.append(
-                f"m.id IN (SELECT movie_id FROM movie_ott_providers WHERE provider_id IN ({placeholders}))"
+                f"m.id IN (SELECT movie_id FROM {CACHE_SCHEMA}.movie_ott_providers WHERE provider_id IN ({placeholders}))"
             )
             params.extend(clean_prov)
 
@@ -1520,7 +1674,7 @@ def query_personalized_candidates(
         if clean_excl:
             placeholders = ", ".join([p] * len(clean_excl))
             wheres.append(
-                f"m.id NOT IN (SELECT movie_id FROM movie_genres WHERE genre_id IN ({placeholders}))"
+                f"m.id NOT IN (SELECT movie_id FROM {CACHE_SCHEMA}.movie_genres WHERE genre_id IN ({placeholders}))"
             )
             params.extend(clean_excl)
 
@@ -1545,12 +1699,12 @@ def query_personalized_candidates(
 
     if owner_key:
         wheres.append(
-            f"m.id NOT IN (SELECT movie_id FROM watched_movies WHERE client_id = {p})"
+            f"m.id NOT IN (SELECT movie_id FROM {AUTH_SCHEMA}.watched_movies WHERE client_id = {p})"
         )
         params.append(str(owner_key))
         if exclude_wishlist:
             wheres.append(
-                f"m.id NOT IN (SELECT movie_id FROM wishlist_movies WHERE owner_key = {p})"
+                f"m.id NOT IN (SELECT movie_id FROM {AUTH_SCHEMA}.wishlist_movies WHERE owner_key = {p})"
             )
             params.append(str(owner_key))
 
@@ -1565,7 +1719,7 @@ def query_personalized_candidates(
             m.popularity, m.vote_average, m.vote_count, m.genre_ids_json,
             mc.trailer_id, mc.trailer_title, mc.trailer_thumbnail, mc.trailer_checked,
             mc.ost_id, mc.ost_title, mc.ost_thumbnail, mc.ost_checked
-        FROM movies m
+        FROM {CACHE_SCHEMA}.movies m
         {join_sql}
         {where_sql}
         ORDER BY m.popularity DESC, m.vote_average DESC
@@ -1599,7 +1753,7 @@ def update_collector_status(movies_synced, status_text):
     p = _ph()
     now = _now_iso()
     sql = f"""
-        INSERT INTO collector_status (id, last_run_at, movies_synced, status)
+        INSERT INTO {CACHE_SCHEMA}.collector_status (id, last_run_at, movies_synced, status)
         VALUES (1, {p}, {p}, {p})
         ON CONFLICT (id) DO UPDATE SET
             last_run_at = EXCLUDED.last_run_at,
@@ -1614,28 +1768,32 @@ def update_collector_status(movies_synced, status_text):
 def get_datacenter_stats():
     with get_conn() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) AS cnt FROM movies")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.movies")
         movies_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM genres")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.genres")
         genres_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM users")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {AUTH_SCHEMA}.users")
         users_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM wishlist_movies")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {AUTH_SCHEMA}.wishlist_movies")
         wish_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM movie_ott_providers")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.movie_ott_providers")
         ott_links_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM kr_theatrical_releases WHERE kr_release_date IS NOT NULL")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.kr_theatrical_releases WHERE kr_release_date IS NOT NULL")
         theatrical_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM api_query_cache")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.api_query_cache")
         query_cache_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE trailer_checked = 1")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.media_cache WHERE trailer_checked = 1")
         trailer_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT COUNT(*) AS cnt FROM media_cache WHERE ost_checked = 1")
+        cur.execute(f"SELECT COUNT(*) AS cnt FROM {CACHE_SCHEMA}.media_cache WHERE ost_checked = 1")
         ost_cnt = cur.fetchone()["cnt"]
-        cur.execute("SELECT last_run_at, movies_synced, status FROM collector_status WHERE id = 1")
+        cur.execute(f"SELECT last_run_at, movies_synced, status FROM {CACHE_SCHEMA}.collector_status WHERE id = 1")
         c_row = cur.fetchone()
     return {
         "engine": "sqlite" if is_sqlite() else "postgresql",
+        "schemas": {
+            "auth": AUTH_SCHEMA,
+            "cache": CACHE_SCHEMA,
+        },
         "movies_count": int(movies_cnt),
         "genres_count": int(genres_cnt),
         "users_count": int(users_cnt),

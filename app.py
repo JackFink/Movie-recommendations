@@ -54,7 +54,7 @@ def apply_cors_and_cache_headers(response):
         origin = request.headers.get("Origin", "*")
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Client-Id, Authorization"
         response.headers["Access-Control-Allow-Private-Network"] = "true"
         if request.path.startswith("/api/media/") and response.status_code == 200:
@@ -592,6 +592,101 @@ def api_auth_me():
         return jsonify({"authenticated": False, "user": None}), 401
 
     return jsonify({"authenticated": True, "user": auth.serialize_public_user(user)})
+
+
+@app.route("/api/auth/profile", methods=["PUT", "PATCH", "OPTIONS"])
+def api_auth_update_profile():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    user = _get_authenticated_user()
+    if not user:
+        return jsonify({"error": "로그인이 필요한 기능입니다."}), 401
+
+    payload = request.get_json(silent=True) or {}
+    display_name = (payload.get("display_name") or "").strip()
+    if not display_name or len(display_name) > 32:
+        return jsonify({"error": "닉네임은 1자 이상 32자 이하로 입력해 주세요."}), 400
+
+    updated = db.update_user_display_name(user["id"], display_name)
+    token = auth.create_access_token(updated)
+    return jsonify(
+        {
+            "token": token,
+            "user": auth.serialize_public_user(updated),
+            "message": "닉네임이 변경되었습니다.",
+        }
+    )
+
+
+@app.route("/api/auth/password", methods=["PUT", "POST", "OPTIONS"])
+def api_auth_update_password():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    user = _get_authenticated_user()
+    if not user:
+        return jsonify({"error": "로그인이 필요한 기능입니다."}), 401
+
+    payload = request.get_json(silent=True) or {}
+    current_password = payload.get("current_password") or ""
+    new_password = payload.get("new_password") or ""
+    has_existing_pw = bool(user.get("password_hash"))
+
+    if has_existing_pw:
+        if not current_password:
+            return jsonify({"error": "현재 비밀번호를 입력해 주세요."}), 400
+        if not auth.verify_password(user.get("password_hash"), current_password):
+            return jsonify({"error": "현재 비밀번호가 일치하지 않습니다."}), 401
+
+    if len(new_password) < 8:
+        return jsonify({"error": "새 비밀번호는 8자 이상으로 설정해 주세요."}), 400
+
+    if has_existing_pw and current_password == new_password:
+        return jsonify({"error": "새 비밀번호는 현재 비밀번호와 다르게 설정해 주세요."}), 400
+
+    updated = db.update_user_password_hash(user["id"], auth.hash_password(new_password))
+    return jsonify(
+        {
+            "user": auth.serialize_public_user(updated),
+            "message": "비밀번호가 변경되었습니다." if has_existing_pw else "이메일 로그인용 비밀번호가 설정되었습니다.",
+        }
+    )
+
+
+@app.route("/api/auth/account", methods=["DELETE", "OPTIONS"])
+def api_auth_delete_account():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    ensure_db_ready()
+
+    user = _get_authenticated_user()
+    if not user:
+        return jsonify({"error": "로그인이 필요한 기능입니다."}), 401
+
+    payload = request.get_json(silent=True) or {}
+    has_existing_pw = bool(user.get("password_hash"))
+
+    if has_existing_pw:
+        password = payload.get("password") or ""
+        if not password or not auth.verify_password(user.get("password_hash"), password):
+            return jsonify({"error": "현재 비밀번호가 일치하지 않아 탈퇴를 진행할 수 없습니다."}), 401
+    else:
+        confirm_email = (payload.get("confirm_email") or "").strip().lower()
+        user_email = (user.get("email") or "").strip().lower()
+        if not confirm_email or confirm_email != user_email:
+            return jsonify({"error": "본인 확인용 가입 이메일 주소가 일치하지 않습니다."}), 400
+
+    summary = db.delete_user_account_cascade(user["id"])
+    return jsonify(
+        {
+            "status": "deleted",
+            **summary,
+            "message": "회원 탈퇴 및 모든 개인 기록 삭제가 완료되었습니다.",
+        }
+    )
 
 
 # -------------------------

@@ -1145,6 +1145,117 @@ a:focus-visible {
     color: #a7f3d0;
 }
 
+/* 계정 관리 모달 */
+.user-chip {
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--text-primary);
+}
+
+.user-chip:hover {
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.account-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.account-summary-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.account-email {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-primary);
+    word-break: break-all;
+}
+
+.account-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.account-badge {
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(99, 102, 241, 0.4);
+    color: #c7d2fe;
+}
+
+.account-badge.ok {
+    background: rgba(16, 185, 129, 0.15);
+    border-color: rgba(16, 185, 129, 0.4);
+    color: #a7f3d0;
+}
+
+.account-section {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 14px;
+    background: rgba(255, 255, 255, 0.015);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.account-section h3 {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.account-inline-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.account-inline-form .field-control {
+    flex: 1;
+}
+
+.account-inline-form .btn {
+    flex-shrink: 0;
+}
+
+.account-section.danger-zone {
+    border-color: rgba(225, 29, 72, 0.45);
+    background: rgba(225, 29, 72, 0.06);
+}
+
+.account-section.danger-zone h3 {
+    color: #fda4af;
+}
+
+.btn-danger {
+    background: rgba(225, 29, 72, 0.18);
+    border: 1px solid rgba(225, 29, 72, 0.65);
+    color: #fecdd3;
+    font-weight: 700;
+    width: 100%;
+    justify-content: center;
+}
+
+.btn-danger:hover {
+    background: #e11d48;
+    border-color: #e11d48;
+    color: #ffffff;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
         transition: none !important;

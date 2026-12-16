@@ -7,9 +7,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=3">
+    <link rel="stylesheet" href="./styles.css?v=4">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <script src="./app.js?v=3" defer></script>
+    <script src="./app.js?v=4" defer></script>
 </head>
 <body>
     <div class="page-shell">
@@ -372,7 +372,103 @@
         </div>
     </div>
 
-    <!-- 5. YouTube 인앱 재생 모달 -->
+    <!-- 5. 내 계정 관리 (닉네임 · 비밀번호 · 회원 탈퇴) 모달 -->
+    <div id="accountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+        <div class="modal-card auth-card">
+            <div class="modal-header">
+                <h2 id="accountModalTitle">내 계정 관리</h2>
+                <button type="button" id="closeAccountModalBtn" class="btn">닫기</button>
+            </div>
+            <div class="modal-body account-modal-body">
+                <div class="account-summary-box">
+                    <div class="account-email" id="accountEmailText"></div>
+                    <div class="account-badges" id="accountBadgesRow"></div>
+                </div>
+
+                <div id="accountAlertBox" class="auth-alert" role="alert"></div>
+
+                <section class="account-section" aria-labelledby="accountProfileHeading">
+                    <h3 id="accountProfileHeading">닉네임 변경</h3>
+                    <form id="accountProfileForm" class="account-inline-form">
+                        <input
+                            type="text"
+                            id="accountNicknameInput"
+                            class="field-control"
+                            maxlength="32"
+                            placeholder="표시할 닉네임 (1~32자)"
+                            aria-label="새 닉네임"
+                            required
+                        >
+                        <button type="submit" id="saveProfileBtn" class="btn btn-primary">닉네임 저장</button>
+                    </form>
+                </section>
+
+                <section class="account-section" aria-labelledby="accountPwHeading">
+                    <h3 id="accountPwHeading">비밀번호 변경</h3>
+                    <p id="accountPwHint" class="auth-helper"></p>
+                    <form id="accountPasswordForm" class="auth-form" novalidate>
+                        <div id="currentPwWrap" class="field-group">
+                            <label for="currentPasswordInput">현재 비밀번호</label>
+                            <input
+                                type="password"
+                                id="currentPasswordInput"
+                                class="field-control"
+                                autocomplete="current-password"
+                                placeholder="현재 비밀번호 입력"
+                            >
+                        </div>
+                        <div class="field-group">
+                            <label for="newPasswordInput">새 비밀번호</label>
+                            <input
+                                type="password"
+                                id="newPasswordInput"
+                                class="field-control"
+                                autocomplete="new-password"
+                                minlength="8"
+                                placeholder="새 비밀번호 8자 이상 입력"
+                                required
+                            >
+                        </div>
+                        <div class="field-group">
+                            <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
+                            <input
+                                type="password"
+                                id="confirmNewPasswordInput"
+                                class="field-control"
+                                autocomplete="new-password"
+                                minlength="8"
+                                placeholder="새 비밀번호 다시 입력"
+                                required
+                            >
+                        </div>
+                        <button type="submit" id="savePasswordBtn" class="btn">비밀번호 저장</button>
+                    </form>
+                </section>
+
+                <section class="account-section danger-zone" aria-labelledby="accountDeleteHeading">
+                    <h3 id="accountDeleteHeading">회원 탈퇴 (영구 삭제)</h3>
+                    <p class="auth-helper">
+                        탈퇴 시 <code>auth_schema</code>에 저장된 계정 정보, 취향·구독 OTT 설정, 시청 완료 목록, 보고 싶은 영화 목록이 즉시 영구 삭제되며 복구할 수 없습니다.
+                    </p>
+                    <form id="accountDeleteForm" class="auth-form" novalidate>
+                        <div class="field-group">
+                            <label id="deleteConfirmLabel" for="deleteConfirmInput">본인 확인을 위해 현재 비밀번호를 입력해 주세요</label>
+                            <input
+                                type="password"
+                                id="deleteConfirmInput"
+                                class="field-control"
+                                placeholder="현재 비밀번호 입력"
+                                required
+                            >
+                        </div>
+                        <button type="submit" id="deleteAccountBtn" class="btn btn-danger">회원 탈퇴 및 모든 개인 기록 삭제</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. YouTube 인앱 재생 모달 -->
     <div id="videoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
         <div class="modal-card">
             <div class="modal-header">

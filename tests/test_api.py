@@ -209,3 +209,154 @@ def test_wishlist_and_login_sync(client):
         headers={"Authorization": f"Bearer {token}", "X-Client-Id": "new-phone"},
     ).get_json()
     assert pref["preferred_providers"] == [8, 1883]
+
+
+def test_logical_schema_separation_preserves_auth_when_cache_cleared(client):
+    import db
+
+    health = client.get("/api/health").get_json()
+    assert health["datacenter"]["schemas"] == {"auth": "auth_schema", "cache": "cache_schema"}
+    assert health["datacenter"]["movies_count"] > 0
+
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": "schema_safe@example.com",
+            "password": "password1234",
+            "display_name": "스키마보존유저",
+        },
+    ).get_json()
+    headers = {"Authorization": f"Bearer {reg['token']}"}
+
+    client.post("/api/preferences", headers=headers, json={"preferred_genres": [28]})
+    client.post("/api/watched", headers=headers, json={"movie_id": 101, "title": "테스트 영화 1"})
+    client.post("/api/wishlist", headers=headers, json={"movie_id": 102, "title": "테스트 영화 2"})
+
+    # cache_schema 캐시만 단독 초기화
+    res = db.clear_movie_cache_only()
+    assert res["cleared_schema"] == "cache_schema"
+    assert res["preserved_schema"] == "auth_schema"
+    assert res["users_preserved"] == 1
+
+    # 영화 캐시는 비워졌으나 회원 계정·취향·시청·보고싶은 영화는 100% 보존되어야 함
+    health_after = client.get("/api/health").get_json()
+    assert health_after["datacenter"]["movies_count"] == 0
+    assert health_after["datacenter"]["users_count"] == 1
+
+    me = client.get("/api/auth/me", headers=headers).get_json()
+    assert me["authenticated"] is True
+    assert me["user"]["display_name"] == "스키마보존유저"
+    assert client.get("/api/preferences", headers=headers).get_json()["preferred_genres"] == [28]
+    assert len(client.get("/api/watched", headers=headers).get_json()["items"]) == 1
+    assert len(client.get("/api/wishlist", headers=headers).get_json()["items"]) == 1
+
+
+def test_account_profile_password_change_and_deletion_cascade(client):
+    import db
+
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "email": "account_mgr@example.com",
+            "password": "oldpassword123",
+            "display_name": "기존닉네임",
+        },
+    )
+    assert reg.status_code == 201
+    reg_data = reg.get_json()
+    uid = reg_data["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg_data['token']}"}
+
+    # 개인 데이터 적재
+    client.post("/api/preferences", headers=headers, json={"preferred_genres": [878]})
+    client.post("/api/watched", headers=headers, json={"movie_id": 101, "title": "본 영화"})
+    client.post("/api/wishlist", headers=headers, json={"movie_id": 103, "title": "볼 영화"})
+
+    # 1) 닉네임 변경
+    bad_prof = client.put("/api/auth/profile", headers=headers, json={"display_name": "   "})
+    assert bad_prof.status_code == 400
+
+    prof = client.put("/api/auth/profile", headers=headers, json={"display_name": "새닉네임"})
+    assert prof.status_code == 200
+    prof_data = prof.get_json()
+    assert prof_data["user"]["display_name"] == "새닉네임"
+    headers = {"Authorization": f"Bearer {prof_data['token']}"}
+
+    # 2) 비밀번호 변경 (오답 거부 -> 정상 변경 -> 새 비밀번호 로그인 검증)
+    wrong_pw = client.put(
+        "/api/auth/password",
+        headers=headers,
+        json={"current_password": "wrongpassword", "new_password": "newpassword456"},
+    )
+    assert wrong_pw.status_code == 401
+
+    ok_pw = client.put(
+        "/api/auth/password",
+        headers=headers,
+        json={"current_password": "oldpassword123", "new_password": "newpassword456"},
+    )
+    assert ok_pw.status_code == 200
+
+    old_login = client.post(
+        "/api/auth/login",
+        json={"email": "account_mgr@example.com", "password": "oldpassword123"},
+    )
+    assert old_login.status_code == 401
+
+    new_login = client.post(
+        "/api/auth/login",
+        json={"email": "account_mgr@example.com", "password": "newpassword456"},
+    )
+    assert new_login.status_code == 200
+
+    # 3) 회원 탈퇴 (틀린 비밀번호 거부 -> 정상 비밀번호로 auth_schema 4개 테이블 일괄 삭제)
+    fail_del = client.delete("/api/auth/account", headers=headers, json={"password": "wrong"})
+    assert fail_del.status_code == 401
+
+    ok_del = client.delete("/api/auth/account", headers=headers, json={"password": "newpassword456"})
+    assert ok_del.status_code == 200
+    del_data = ok_del.get_json()
+    assert del_data["deleted"] is True
+    assert del_data["watched_deleted"] == 1
+    assert del_data["wishlist_deleted"] == 1
+    assert del_data["preferences_deleted"] == 1
+
+    # 탈퇴 후 기존 JWT 토큰 즉시 무효(401) 및 DB 레코드 0건 확인
+    me_after = client.get("/api/auth/me", headers=headers)
+    assert me_after.status_code == 401
+    assert db.get_user_by_id(uid) is None
+    assert db.get_watched_id_set(f"user:{uid}") == set()
+    assert db.get_wishlist_id_set(f"user:{uid}") == set()
+    assert db.get_user_preferences(f"user:{uid}")["has_saved"] is False
+
+
+def test_google_only_account_set_password_and_email_confirm_delete(client):
+    import db
+    import auth
+
+    # 1) Google 전용 가입 계정: 이메일 확인 기반 회원 탈퇴 검증
+    g_user = db.upsert_google_user("google-sub-100", "gonly@example.com", "구글전용")
+    g_token = auth.create_access_token(g_user)
+    g_headers = {"Authorization": f"Bearer {g_token}"}
+
+    bad_del = client.delete("/api/auth/account", headers=g_headers, json={"confirm_email": "other@example.com"})
+    assert bad_del.status_code == 400
+
+    ok_del = client.delete("/api/auth/account", headers=g_headers, json={"confirm_email": "gonly@example.com"})
+    assert ok_del.status_code == 200
+    assert db.get_user_by_id(g_user["id"]) is None
+
+    # 2) Google 전용 가입 계정: 현재 비밀번호 없이 이메일 로그인용 신규 비밀번호 설정
+    g_user2 = db.upsert_google_user("google-sub-200", "gboth@example.com", "구글병행")
+    g_token2 = auth.create_access_token(g_user2)
+    g_headers2 = {"Authorization": f"Bearer {g_token2}"}
+
+    set_pw = client.put("/api/auth/password", headers=g_headers2, json={"new_password": "addedpassword88"})
+    assert set_pw.status_code == 200
+    assert set_pw.get_json()["user"]["has_password"] is True
+
+    email_login = client.post(
+        "/api/auth/login",
+        json={"email": "gboth@example.com", "password": "addedpassword88"},
+    )
+    assert email_login.status_code == 200
