@@ -18,9 +18,9 @@
     --radius-md: 10px;
     --radius-lg: 14px;
     --ease-smooth-zoom: cubic-bezier(0.25, 0.8, 0.25, 1);
-    --dur-card-zoom: 1200ms;
-    --dur-poster-zoom: 1200ms;
-    --dur-ui-zoom: 1200ms;
+    --dur-card-zoom: 2000ms;
+    --dur-poster-zoom: 2000ms;
+    --dur-ui-zoom: 2000ms;
 }
 
 * {
@@ -815,12 +815,12 @@ a:focus-visible {
     font-size: 3.3rem;
     font-weight: 700;
     color: #ffffff;
-    line-height: 1.18;
+    line-height: 1.22;
     margin: 0;
     max-width: calc(100% - 110px);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: break-word;
     text-shadow: 0 3px 16px rgba(0, 0, 0, 0.85);
 }
 
@@ -926,9 +926,10 @@ a:focus-visible {
     font-size: 0.93rem;
     font-weight: 700;
     color: var(--text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.35;
+    white-space: normal;
+    word-break: keep-all;
+    overflow-wrap: break-word;
     margin: 0;
 }
 

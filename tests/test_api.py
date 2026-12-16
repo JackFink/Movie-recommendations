@@ -804,7 +804,16 @@ def test_main_horizontal_slider_and_2s_autoplay(client):
     date_idx = css.index(".hero-overlay-date {")
     assert "font-size: 0.88rem;" in css[date_idx : date_idx + 200]
     title_idx = css.index(".hero-overlay-title {")
-    assert "font-size: 3.3rem;" in css[title_idx : title_idx + 200]
+    title_block = css[title_idx : title_idx + 300]
+    assert "font-size: 3.3rem;" in title_block
+    assert "white-space: normal;" in title_block
+    assert "word-break: keep-all;" in title_block
+    assert "white-space: nowrap;" not in title_block
+
+    slider_title_idx = css.index(".slider-movie-title {")
+    slider_title_block = css[slider_title_idx : slider_title_idx + 260]
+    assert "white-space: normal;" in slider_title_block
+    assert "white-space: nowrap;" not in slider_title_block
     counter_idx = css.index(".hero-overlay-counter {")
     counter_block = css[counter_idx : counter_idx + 380]
     assert "border: 0;" in counter_block
