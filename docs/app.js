@@ -2939,13 +2939,40 @@
         return { code: 'studio', label: '정규앨범' };
     }
 
+    function formatMusicCopyrightText(alb) {
+        if (!alb) return '';
+        const prebuilt = String(alb.copyright_display || '').trim();
+        if (prebuilt) return prebuilt;
+        const raw = String(alb.copyright || '').replace(/\s+/g, ' ').trim();
+        if (!raw) return '';
+        let cleaned = raw.replace(/\b((?:19|20)\d{2})(?:[\s,/]+\1)+\b/g, '$1').replace(/\s*,\s*/g, ', ');
+        let body = cleaned.replace(/^(?:[℗©]|\(p\)|\(c\))\s*/i, '').trim();
+        let year = '';
+        const yrMatch = body.match(/^((?:19|20)\d{2})[\s,.\-·]*(.*)$/);
+        if (yrMatch) {
+            year = yrMatch[1];
+            body = yrMatch[2].trim();
+            while (body.startsWith(year)) {
+                body = body.slice(year.length).replace(/^[\s,.\-·]+/, '');
+            }
+        }
+        const parts = body.split(/(?:,\s*|\s+)(?:exclusively\s+)?(?:under\s+licen[cs]e\s+to|licensed\s+to|distributed\s+by)\s+/i);
+        const holder = (parts[0] || '').replace(/^[\s,.\-·]+|[\s,.\-·]+$/g, '');
+        const distributor = (parts[1] || '').replace(/^[\s,.\-·]+|[\s,.\-·]+$/g, '');
+        const holderPart = [year, holder].filter(Boolean).join(' ').trim();
+        if (holderPart && distributor) return `음원 권리(℗) ${holderPart} · 유통: ${distributor}`;
+        if (holderPart) return `음원 권리(℗) ${holderPart}`;
+        if (distributor) return `음원 유통: ${distributor}`;
+        return cleaned;
+    }
+
     function renderMusicAlbumModalContent() {
         if (!els.musicAlbumModalBody || !state.activeMusicAlbum) return;
 
         const alb = state.activeMusicAlbum;
         const tracks = state.activeAlbumTracks || [];
         if (els.musicAlbumModalTitle) {
-            els.musicAlbumModalTitle.textContent = `${alb.album_name} — 앨범 전체 목록 (${tracks.length}곡)`;
+            els.musicAlbumModalTitle.innerHTML = formatKoreanBilingualHeadlineHtml(alb);
         }
 
         const hasCover = Boolean(alb.artwork_cache_url || alb.artwork_remote_url);
@@ -2997,6 +3024,7 @@
         const albTitleHtml = formatKoreanBilingualSingleFieldHtml(alb.album_name, alb.album_name_en, Boolean(alb.is_korean));
         const albArtistHtml = formatKoreanBilingualSingleFieldHtml(alb.artist_name, alb.artist_name_en, Boolean(alb.is_korean));
 
+        const copyrightText = formatMusicCopyrightText(alb);
         els.musicAlbumModalBody.innerHTML = `
             <div class="album-detail-hero">
                 <div class="album-hero-cover-wrap">${coverHtml}</div>
@@ -3048,7 +3076,7 @@
                 ${tracksHtml}
             </div>
 
-            ${alb.copyright ? `<div class="album-copyright-foot">${escapeHtml(alb.copyright)}</div>` : ''}
+            ${copyrightText ? `<div class="album-copyright-foot">${escapeHtml(copyrightText)}</div>` : ''}
         `;
 
         const audioEl = document.getElementById('albumAudioPlayer');
@@ -3214,7 +3242,8 @@
                 openVideoModal(fallbackYtId, fallbackLabel);
                 return;
             }
-            els.musicAlbumModalBody.innerHTML = `<p style="color:#be123c;text-align:center;padding:24px 0;">${escapeHtml(err.message || '앨범 수록곡 정보를 불러오지 못했습니다.')}</p>`;
+            const copyrightText = formatMusicCopyrightText(alb);
+        els.musicAlbumModalBody.innerHTML = `<p style="color:#be123c;text-align:center;padding:24px 0;">${escapeHtml(err.message || '앨범 수록곡 정보를 불러오지 못했습니다.')}</p>`;
         }
     }
 

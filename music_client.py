@@ -644,6 +644,105 @@ def _has_japanese_kana(text):
     return bool(_JP_KANA_RE.search(str(text or "")))
 
 
+def normalize_music_copyright_info(raw_copyright):
+    """원본 음원 권리(℗)·유통 라이선스 문구의 중복 연도('2026 2026')·공백·영문 구문을 정돈된 한글 표기로 변환합니다."""
+    raw = re.sub(r"\s+", " ", str(raw_copyright or "")).strip()
+    if not raw:
+        return {"raw": None, "year": None, "holder": None, "distributor": None, "display": None}
+
+    cleaned = re.sub(r"\b((?:19|20)\d{2})(?:[\s,/]+\1)+\b", r"\1", raw)
+    cleaned = re.sub(r"\s*,\s*", ", ", cleaned)
+
+    body = re.sub(r"^(?:[℗©]|\(p\)|\(c\))\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    year = None
+    m_yr = re.match(r"^((?:19|20)\d{2})[\s,.\-·]*(.*)$", body)
+    if m_yr:
+        year = m_yr.group(1)
+        body = m_yr.group(2).strip()
+        while body.startswith(year):
+            body = body[len(year) :].lstrip(" ,.-·")
+
+    distributor = None
+    m_lic = re.split(
+        r"(?:,\s*|\s+)(?:exclusively\s+)?(?:under\s+licen[cs]e\s+to|licensed\s+to|distributed\s+by)\s+",
+        body,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )
+    holder = m_lic[0].strip(" ,.-·")
+    if len(m_lic) > 1 and m_lic[1].strip(" ,.-·"):
+        distributor = m_lic[1].strip(" ,.-·")
+
+    holder_part = " ".join([x for x in (year, holder) if x]).strip()
+    if holder_part and distributor:
+        display = f"음원 권리(℗) {holder_part} · 유통: {distributor}"
+    elif holder_part:
+        display = f"음원 권리(℗) {holder_part}"
+    elif distributor:
+        display = f"음원 유통: {distributor}"
+    else:
+        display = cleaned
+
+    return {
+        "raw": raw,
+        "year": year,
+        "holder": holder or None,
+        "distributor": distributor,
+        "display": display,
+    }
+
+
+def split_bilingual_album_name(raw_album, known_en_album=""):
+    """앨범명('기립 (GiiiRIP) - Single', 'Merry Christmas ahead (...) (미리 메리 크리스마스 (...)) - Single')에서 한글 우선 앨범명과 영문 앨범명을 분리합니다."""
+    raw = re.sub(r"\s+", " ", str(raw_album or "")).strip()
+    en_ref = re.sub(r"\s+", " ", str(known_en_album or "")).strip()
+    if not raw:
+        return en_ref, en_ref
+
+    suf_re = re.compile(r"(\s+-\s+(?:Single|EP))\s*$", re.IGNORECASE)
+    m_suf = suf_re.search(raw)
+    suf = m_suf.group(1) if m_suf else ""
+    base = raw[: m_suf.start()].strip() if m_suf else raw
+
+    m_en_suf = suf_re.search(en_ref)
+    en_suf = m_en_suf.group(1) if m_en_suf else suf
+    en_base = en_ref[: m_en_suf.start()].strip() if m_en_suf else en_ref
+
+    # 중첩 괄호(예: 'Merry Christmas ahead (feat.Chundung) (미리 메리 크리스마스 (feat.천둥 of MBLAQ))') 분리
+    if base.endswith(")") and _has_hangul(base):
+        depth = 0
+        open_idx = -1
+        for i in range(len(base) - 1, -1, -1):
+            if base[i] == ")":
+                depth += 1
+            elif base[i] == "(":
+                depth -= 1
+                if depth == 0:
+                    open_idx = i
+                    break
+        if open_idx > 0:
+            outer_part = base[:open_idx].strip()
+            inner_part = base[open_idx + 1 : -1].strip()
+            if not _PAREN_META_PREFIX_RE.match(inner_part):
+                if _has_hangul(inner_part) and not _has_hangul(outer_part) and _ASCII_LETTER_RE.search(outer_part):
+                    ko_out = f"{inner_part}{suf}".strip()
+                    en_out = en_ref if (en_ref and not _has_hangul(en_ref)) else f"{outer_part}{en_suf}".strip()
+                    return ko_out, en_out
+                if _has_hangul(outer_part) and not _has_hangul(inner_part) and _ASCII_LETTER_RE.search(inner_part):
+                    ko_out = f"{outer_part}{suf}".strip()
+                    en_out = en_ref if (en_ref and not _has_hangul(en_ref)) else f"{inner_part}{en_suf}".strip()
+                    return ko_out, en_out
+
+    ko_b, en_b = split_bilingual_ko_en_token(base, known_en=en_base)
+    ko_full = f"{ko_b}{suf}".strip() if ko_b else raw
+    en_full = ""
+    if en_ref and not _has_hangul(en_ref):
+        en_full = en_ref
+    elif en_b and not _has_hangul(en_b):
+        en_full = f"{en_b}{en_suf}".strip()
+    return ko_full, en_full
+
+
 def split_bilingual_ko_en_token(text, known_en=""):
     """'손님 (The Guest)', 'ATEEZ(에이티즈)', 'aespa 에스파' 등 한·영 혼합 문자열에서 한글 우선명과 영문명을 분리합니다."""
     raw = re.sub(r"\s+", " ", str(text or "")).strip()
@@ -787,8 +886,17 @@ def resolve_korean_first_bilingual_fields(
     if final_en_a and _has_hangul(final_en_a):
         final_en_a = None
 
-    final_ko_alb = raw_kr_album or base_en_album or f"{ko_t} - Single"
-    final_en_alb = base_en_album if (base_en_album and not _has_hangul(base_en_album)) else None
+    seed_raw_alb = raw_kr_album or base_en_album or f"{ko_t} - Single"
+    ko_alb_clean, derived_en_alb = split_bilingual_album_name(
+        seed_raw_alb,
+        known_en_album=(base_en_album if not _has_hangul(base_en_album) else ""),
+    )
+    final_ko_alb = ko_alb_clean or seed_raw_alb
+    final_en_alb = (
+        base_en_album
+        if (base_en_album and not _has_hangul(base_en_album))
+        else (derived_en_alb if (derived_en_alb and not _has_hangul(derived_en_alb)) else None)
+    )
 
     return {
         "is_korean": 1,
@@ -1814,19 +1922,51 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
     alb_art_file = f"alb_{cid}.jpg" if art_600 else None
 
     # 한국 스토어(country=KR&lang=ko_kr) 공식 한글 앨범·전 트랙 메타데이터 1회 일괄 조회
+    # (Apple KR Lookup에서 collection 객체의 collectionName은 영문 그대로이고 track 객체의 collectionName에만 한글 앨범명이 들어있는 경우를 보강)
     all_tids = [str(x.get("trackId") or "").strip() for x in track_raws if x.get("trackId")]
     kr_bundle = batch_lookup_itunes_kr([cid] + all_tids, record_metric=True)
     kr_coll = kr_bundle["collections"].get(cid) or {}
     kr_tracks_by_id = kr_bundle["tracks"]
+
+    kr_track_alb_name = next(
+        (
+            str(kt.get("collectionName") or "").strip()
+            for kt in kr_tracks_by_id.values()
+            if _has_hangul(kt.get("collectionName"))
+        ),
+        "",
+    )
+    kr_track_artist_name = next(
+        (
+            str(kt.get("collectionArtistName") or kt.get("artistName") or "").strip()
+            for kt in kr_tracks_by_id.values()
+            if _has_hangul(kt.get("collectionArtistName") or kt.get("artistName"))
+        ),
+        "",
+    )
+    best_kr_alb_name = (
+        kr_coll.get("collectionName")
+        if _has_hangul(kr_coll.get("collectionName"))
+        else (
+            kr_track_alb_name
+            or ((clicked_track or {}).get("album_name") if _has_hangul((clicked_track or {}).get("album_name")) else "")
+            or kr_coll.get("collectionName")
+        )
+    )
+    best_kr_alb_artist = (
+        kr_coll.get("artistName")
+        if _has_hangul(kr_coll.get("artistName"))
+        else (kr_track_artist_name or kr_coll.get("artistName"))
+    )
 
     alb_bi = resolve_korean_first_bilingual_fields(
         en_title=en_album_name,
         en_artist=en_album_artist,
         en_album=en_album_name,
         en_genre=en_genre,
-        kr_title=kr_coll.get("collectionName"),
-        kr_artist=kr_coll.get("artistName"),
-        kr_album=kr_coll.get("collectionName"),
+        kr_title=best_kr_alb_name,
+        kr_artist=best_kr_alb_artist,
+        kr_album=best_kr_alb_name,
         kr_genre=kr_coll.get("primaryGenreName"),
     )
     album_name = alb_bi["album_name"]
@@ -1998,9 +2138,34 @@ def serialize_music_album(album_row, track_rows):
         or any(st.get("is_korean") for st in serialized_tracks)
         or detect_is_korean_song(genre=primary_genre, title=album_name, artist_name=artist_name)
     )
-    if not alb_is_korean:
+    if alb_is_korean:
+        album_name, sp_alb_en = split_bilingual_album_name(album_name, known_en_album=album_name_en or "")
+        if sp_alb_en and not album_name_en:
+            album_name_en = sp_alb_en
+        if not _has_hangul(album_name):
+            trk_ko_alb = next(
+                (st["album_name"] for st in serialized_tracks if _has_hangul(st.get("album_name"))),
+                "",
+            )
+            if trk_ko_alb:
+                if not album_name_en and not _has_hangul(album_name):
+                    album_name_en = album_name
+                album_name, _ = split_bilingual_album_name(trk_ko_alb, known_en_album=album_name_en or "")
+            elif len(serialized_tracks) == 1 and _has_hangul(serialized_tracks[0].get("title")):
+                suf_m = re.search(r"(\s+-\s+(?:Single|EP))\s*$", album_name, re.IGNORECASE)
+                suf_txt = suf_m.group(1) if suf_m else " - Single"
+                if not album_name_en and not _has_hangul(album_name):
+                    album_name_en = album_name
+                album_name = f"{serialized_tracks[0]['title']}{suf_txt}"
+        if not _has_hangul(artist_name) and len(serialized_tracks) == 1 and _has_hangul(serialized_tracks[0].get("artist_name")):
+            if not artist_name_en:
+                artist_name_en = artist_name
+            artist_name = serialized_tracks[0]["artist_name"]
+    else:
         album_name_en = None
         artist_name_en = None
+
+    c_info = normalize_music_copyright_info(album_row.get("copyright"))
 
     alb_bi_disp = build_bilingual_track_display(
         title=album_name,
@@ -2053,6 +2218,10 @@ def serialize_music_album(album_row, track_rows):
         or (serialized_tracks[0].get("artwork_remote_url") if serialized_tracks else None),
         "apple_album_url": album_row.get("apple_album_url"),
         "copyright": album_row.get("copyright"),
+        "copyright_display": c_info["display"],
+        "copyright_year": c_info["year"],
+        "copyright_holder": c_info["holder"],
+        "copyright_distributor": c_info["distributor"],
         "youtube_music_search_url": f"https://music.youtube.com/search?q={quote(f'{artist_name} {album_name}'.strip())}",
         "platform_links": build_platform_links(album_name, artist_name),
         "tracks": serialized_tracks,
@@ -2362,21 +2531,47 @@ def backfill_korean_bilingual_metadata():
     for a in all_albums:
         cid = str(a.get("itunes_collection_id") or "").strip()
         kr_coll = kr_colls_map.get(cid) or {}
+        alb_trks = tracks_by_alb.get(a["album_key"], [])
         cur_name = (a.get("album_name") or "").strip()
         cur_artist = (a.get("artist_name") or "").strip()
-        en_alb = (a.get("album_name_en") or "").strip() or (cur_name if not _has_hangul(cur_name) else "")
-        en_art = (a.get("artist_name_en") or "").strip() or (cur_artist if not _has_hangul(cur_artist) else "")
+        _, sp_cur_en = split_bilingual_album_name(cur_name, known_en_album=a.get("album_name_en") or "")
+        en_alb = (
+            (a.get("album_name_en") or "").strip()
+            or sp_cur_en
+            or next((t.get("album_name_en") for t in alb_trks if t.get("album_name_en")), "")
+            or (cur_name if not _has_hangul(cur_name) else "")
+        )
+        en_art = (
+            (a.get("artist_name_en") or "").strip()
+            or (cur_artist if not _has_hangul(cur_artist) else "")
+            or next((t.get("artist_name_en") for t in alb_trks if t.get("artist_name_en")), "")
+        )
+        kr_trk_alb = next((t["album_name"] for t in alb_trks if _has_hangul(t.get("album_name"))), "")
+        kr_trk_art = next((t["artist_name"] for t in alb_trks if _has_hangul(t.get("artist_name"))), "")
+        best_kr_alb = (
+            kr_coll.get("collectionName")
+            if _has_hangul(kr_coll.get("collectionName"))
+            else (kr_trk_alb or (cur_name if _has_hangul(cur_name) else "") or kr_coll.get("collectionName"))
+        )
+        best_kr_art = (
+            kr_coll.get("artistName")
+            if _has_hangul(kr_coll.get("artistName"))
+            else (
+                (cur_artist if _has_hangul(cur_artist) else "")
+                or (kr_trk_art if len(alb_trks) == 1 else "")
+                or kr_coll.get("artistName")
+            )
+        )
         alb_bi = resolve_korean_first_bilingual_fields(
             en_title=en_alb,
             en_artist=en_art,
             en_album=en_alb,
             en_genre=a.get("genre") or "",
-            kr_title=kr_coll.get("collectionName") or (cur_name if _has_hangul(cur_name) else ""),
-            kr_artist=kr_coll.get("artistName") or (cur_artist if _has_hangul(cur_artist) else ""),
-            kr_album=kr_coll.get("collectionName") or (cur_name if _has_hangul(cur_name) else ""),
+            kr_title=best_kr_alb,
+            kr_artist=best_kr_art,
+            kr_album=best_kr_alb,
             kr_genre=kr_coll.get("primaryGenreName"),
         )
-        alb_trks = tracks_by_alb.get(a["album_key"], [])
         is_kr_alb = alb_bi["is_korean"] or (1 if any(t.get("is_korean") for t in alb_trks) else 0)
         patched_a = dict(a)
         patched_a["album_name"] = alb_bi["album_name"]

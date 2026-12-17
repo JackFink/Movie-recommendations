@@ -1249,6 +1249,58 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     )
     assert disp_for["display_headline"] == "TRAP CHICK - Melt ice cream"
 
+    # 1-c) 음원 권리(℗)·유통 문구 중복 연도 정리 및 앨범 타이틀 한·영 분리·보강 검증
+    cp1 = music_client.normalize_music_copyright_info(
+        "℗ 2026 2026 글로리웨이브 사운드 under licence to Vlending Corporation"
+    )
+    assert cp1["year"] == "2026"
+    assert cp1["holder"] == "글로리웨이브 사운드"
+    assert cp1["distributor"] == "Vlending Corporation"
+    assert cp1["display"] == "음원 권리(℗) 2026 글로리웨이브 사운드 · 유통: Vlending Corporation"
+
+    cp2 = music_client.normalize_music_copyright_info("℗ HNS HQ,under license to Kakao Entertainment")
+    assert cp2["display"] == "음원 권리(℗) HNS HQ · 유통: Kakao Entertainment"
+
+    ko_alb, en_alb = music_client.split_bilingual_album_name(
+        "Merry Christmas ahead (feat.Chundung) (미리 메리 크리스마스 (feat.천둥 of MBLAQ)) - Single"
+    )
+    assert ko_alb == "미리 메리 크리스마스 (feat.천둥 of MBLAQ) - Single"
+    assert en_alb == "Merry Christmas ahead (feat.Chundung) - Single"
+
+    ser_alb = music_client.serialize_music_album(
+        {
+            "album_key": "itunes_alb_6781521706",
+            "itunes_collection_id": "6781521706",
+            "album_name": "The Adult I Dreamed Of - Single",
+            "album_name_en": "The Adult I Dreamed Of - Single",
+            "artist_name": "머무르",
+            "artist_name_en": "MEOMURU",
+            "is_korean": 1,
+            "genre": "록",
+            "track_count": 1,
+            "copyright": "℗ 2026 2026 글로리웨이브 사운드 under licence to Vlending Corporation",
+        },
+        [
+            {
+                "track_key": "itunes_6781521710",
+                "title": "꿈꾸던 어른이 되었나요?",
+                "title_en": "The Adult I Dreamed Of",
+                "artist_name": "머무르",
+                "artist_name_en": "MEOMURU",
+                "album_name": "꿈꾸던 어른이 되었나요? - Single",
+                "album_name_en": "The Adult I Dreamed Of - Single",
+                "is_korean": 1,
+                "genre": "록",
+                "track_number": 1,
+                "source_provider": "ytmusic_kr",
+            }
+        ],
+    )
+    assert ser_alb["album_name"] == "꿈꾸던 어른이 되었나요? - Single"
+    assert ser_alb["album_name_en"] == "The Adult I Dreamed Of - Single"
+    assert ser_alb["display_headline"] == "머무르 - 꿈꾸던 어른이 되었나요? - Single | (MEOMURU) - (The Adult I Dreamed Of - Single)"
+    assert ser_alb["copyright_display"] == "음원 권리(℗) 2026 글로리웨이브 사운드 · 유통: Vlending Corporation"
+
     # 2) 고정 20곡이 아니라 차트 원본 곡수(예: 57곡) 그대로 유동 노출되는지 검증
     dynamic_tracks = []
     ordered_keys = []
@@ -1321,8 +1373,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=28" in index_html
-    assert "./app.js?v=28" in index_html
+    assert "./styles.css?v=29" in index_html
+    assert "./app.js?v=29" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1342,8 +1394,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=28" in music_html
-        assert "./app.js?v=28" in music_html
+        assert "./styles.css?v=29" in music_html
+        assert "./app.js?v=29" in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
@@ -1428,6 +1480,9 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert js.index('class="album-genre-badge"') < js.index('class="album-release-type-badge')
     assert ".music-bilingual-en {" in css
     assert "formatKoreanBilingualHeadlineHtml" in js
+    assert "formatMusicCopyrightText" in js
+    assert " — 앨범 전체 목록 (" not in js
+    assert "els.musicAlbumModalTitle.innerHTML = formatKoreanBilingualHeadlineHtml(alb);" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css
