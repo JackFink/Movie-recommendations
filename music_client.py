@@ -607,6 +607,281 @@ def _normalize_token(text):
     return re.sub(r"[^0-9a-z가-힣]+", "", str(text or "").lower())
 
 
+_HANGUL_RE = re.compile(r"[가-힣]")
+_JP_KANA_RE = re.compile(r"[\u3040-\u30ff]")
+_ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
+_PAREN_META_PREFIX_RE = re.compile(
+    r"^\s*(?:feat\.?|ft\.?|prod\.?|narr\.?|with\b|ver\.?|version\b|inst\.?|instrumental\b|remix\b|live\b|ost\b|part\.?\s*\d|deluxe\b|remaster|acoustic\b|from\s+|eng\b|jpn\b|chn\b|kor\b|full\b|single\b|ep\b|mv\b|m/v\b)",
+    re.IGNORECASE,
+)
+_NON_KOREAN_GENRES = {
+    "j-pop",
+    "jpop",
+    "anime",
+    "enka",
+    "kayokyoku",
+    "country",
+    "latin",
+    "música mexicana",
+    "musica mexicana",
+    "reggaeton",
+    "bollywood",
+    "indian",
+    "punjabi",
+    "french pop",
+    "mandopop",
+    "cantopop",
+    "brazilian",
+    "afrobeats",
+}
+
+
+def _has_hangul(text):
+    return bool(_HANGUL_RE.search(str(text or "")))
+
+
+def _has_japanese_kana(text):
+    return bool(_JP_KANA_RE.search(str(text or "")))
+
+
+def split_bilingual_ko_en_token(text, known_en=""):
+    """'손님 (The Guest)', 'ATEEZ(에이티즈)', 'aespa 에스파' 등 한·영 혼합 문자열에서 한글 우선명과 영문명을 분리합니다."""
+    raw = re.sub(r"\s+", " ", str(text or "")).strip()
+    en_ref = re.sub(r"\s+", " ", str(known_en or "")).strip()
+    if not raw:
+        return (en_ref, en_ref)
+
+    if en_ref and _has_hangul(raw) and not _has_hangul(en_ref):
+        suffix_pat = re.compile(rf"^(.+?)\s*[\(\[]\s*{re.escape(en_ref)}\s*[\)\]]\s*$", re.IGNORECASE)
+        m_suf = suffix_pat.match(raw)
+        if m_suf and _has_hangul(m_suf.group(1)):
+            return m_suf.group(1).strip(), en_ref
+
+    m_paren = re.match(r"^(.+?)\s*\(([^()]{1,70})\)\s*$", raw)
+    if m_paren:
+        outer = m_paren.group(1).strip()
+        inner = m_paren.group(2).strip()
+        if not _PAREN_META_PREFIX_RE.match(inner):
+            if _has_hangul(outer) and not _has_hangul(inner) and _ASCII_LETTER_RE.search(inner):
+                return outer, (en_ref or inner)
+            if _has_hangul(inner) and not _has_hangul(outer) and _ASCII_LETTER_RE.search(outer):
+                return inner, (en_ref or outer)
+
+    m_en_ko = re.match(r"^([A-Za-z0-9&.'!+\- ]{2,35}?)\s+([가-힣][가-힣0-9\s]{0,25})$", raw)
+    if m_en_ko and _ASCII_LETTER_RE.search(m_en_ko.group(1)):
+        return m_en_ko.group(2).strip(), (en_ref or m_en_ko.group(1).strip())
+
+    m_ko_en = re.match(r"^([가-힣][가-힣0-9\s]{0,25}?)\s+([A-Za-z][A-Za-z0-9&.'!+\- ]{1,35})$", raw)
+    if m_ko_en:
+        return m_ko_en.group(1).strip(), (en_ref or m_ko_en.group(2).strip())
+
+    if _has_hangul(raw):
+        clean_en = en_ref if (en_ref and not _has_hangul(en_ref)) else ""
+        return raw, clean_en
+    return raw, (en_ref if (en_ref and not _has_hangul(en_ref)) else raw)
+
+
+def detect_is_korean_song(
+    genre="",
+    kr_genre="",
+    title="",
+    artist_name="",
+    kr_title="",
+    kr_artist="",
+    yt_raw_title="",
+):
+    """한국곡 여부를 판별합니다 (K-Pop/한국 장르 또는 한글 원제·가수 보유 곡만 True, J-Pop/해외 팝 등은 False)."""
+    g_en = str(genre or "").strip().lower()
+    g_kr = str(kr_genre or "").strip().lower()
+    g_combined = f"{g_en} {g_kr}"
+
+    if any(k in g_combined for k in ("k-pop", "kpop", "korean", "한국", "케이팝", "트로트", "trot", "국악")):
+        return True
+
+    if g_en in _NON_KOREAN_GENRES or g_kr in _NON_KOREAN_GENRES:
+        if _has_hangul(yt_raw_title) and not _has_japanese_kana(yt_raw_title):
+            return True
+        return False
+
+    if _has_japanese_kana(f"{title} {artist_name} {yt_raw_title}") and not _has_hangul(f"{title} {yt_raw_title}"):
+        return False
+
+    if _has_hangul(f"{title} {artist_name} {kr_title} {kr_artist} {yt_raw_title}"):
+        return True
+
+    return False
+
+
+def resolve_korean_first_bilingual_fields(
+    en_title="",
+    en_artist="",
+    en_album="",
+    en_genre="",
+    kr_title="",
+    kr_artist="",
+    kr_album="",
+    kr_genre="",
+    yt_ko_title="",
+    yt_owner_ch="",
+):
+    """한국곡인 경우 한국어 표기를 최우선으로 선택하고(없으면 영문 폴백) 영문 병기용 필드를 함께 반환합니다."""
+    base_en_title = str(en_title or "").strip()
+    base_en_artist = str(en_artist or "").strip()
+    base_en_album = str(en_album or "").strip()
+    base_en_genre = str(en_genre or "").strip()
+
+    raw_kr_title = str(kr_title or "").strip()
+    raw_kr_artist = str(kr_artist or "").strip()
+    raw_kr_album = str(kr_album or "").strip()
+    raw_kr_genre = str(kr_genre or "").strip()
+
+    is_kr = detect_is_korean_song(
+        genre=base_en_genre,
+        kr_genre=raw_kr_genre,
+        title=base_en_title,
+        artist_name=base_en_artist,
+        kr_title=raw_kr_title,
+        kr_artist=raw_kr_artist,
+        yt_raw_title=f"{yt_ko_title or ''} {yt_owner_ch or ''}",
+    )
+
+    if not is_kr:
+        final_t = base_en_title or raw_kr_title or "Untitled"
+        final_a = base_en_artist or raw_kr_artist or "Unknown Artist"
+        final_alb = base_en_album or raw_kr_album or f"{final_t} - Single"
+        return {
+            "is_korean": 0,
+            "title": final_t,
+            "title_en": None,
+            "artist_name": final_a,
+            "artist_name_en": None,
+            "album_name": final_alb,
+            "album_name_en": None,
+            "genre": base_en_genre or raw_kr_genre or "Music",
+        }
+
+    yt_parsed_artist, yt_parsed_title = (
+        parse_video_music_title(yt_ko_title, channel_title=yt_owner_ch)
+        if yt_ko_title
+        else ("", "")
+    )
+    yt_a_ko, yt_a_en = split_bilingual_ko_en_token(yt_parsed_artist)
+    yt_t_ko, yt_t_en = split_bilingual_ko_en_token(yt_parsed_title)
+
+    clean_en_t = base_en_title if (base_en_title and not _has_hangul(base_en_title)) else yt_t_en
+    clean_en_a = base_en_artist if (base_en_artist and not _has_hangul(base_en_artist)) else yt_a_en
+
+    seed_ko_t = raw_kr_title or (yt_t_ko if _has_hangul(yt_t_ko) else "") or base_en_title or yt_parsed_title
+    seed_ko_a = raw_kr_artist or (yt_a_ko if _has_hangul(yt_a_ko) else "") or base_en_artist or yt_parsed_artist
+
+    ko_t, derived_en_t = split_bilingual_ko_en_token(seed_ko_t, known_en=clean_en_t)
+    ko_a, derived_en_a = split_bilingual_ko_en_token(seed_ko_a, known_en=clean_en_a)
+
+    final_en_t = (clean_en_t or derived_en_t or "").strip() or None
+    final_en_a = (clean_en_a or derived_en_a or "").strip() or None
+    if final_en_t and _has_hangul(final_en_t):
+        final_en_t = None
+    if final_en_a and _has_hangul(final_en_a):
+        final_en_a = None
+
+    final_ko_alb = raw_kr_album or base_en_album or f"{ko_t} - Single"
+    final_en_alb = base_en_album if (base_en_album and not _has_hangul(base_en_album)) else None
+
+    return {
+        "is_korean": 1,
+        "title": ko_t or base_en_title or "Untitled",
+        "title_en": final_en_t,
+        "artist_name": ko_a or base_en_artist or "Unknown Artist",
+        "artist_name_en": final_en_a,
+        "album_name": final_ko_alb,
+        "album_name_en": final_en_alb,
+        "genre": raw_kr_genre or base_en_genre or "K-Pop",
+    }
+
+
+def build_bilingual_track_display(title, artist_name, title_en=None, artist_name_en=None, is_korean=False):
+    """한국곡에 한해 '한글가수 - 한글곡명 | (영문가수) - (영문곡명)' 병기 문자열을 생성합니다."""
+    ko_t = str(title or "").strip() or "Untitled"
+    ko_a = str(artist_name or "").strip() or "Unknown Artist"
+    ko_part = f"{ko_a} - {ko_t}"
+
+    if not is_korean:
+        return {
+            "display_ko_part": ko_part,
+            "display_en_part": "",
+            "display_headline": ko_part,
+        }
+
+    en_t = str(title_en or "").strip()
+    en_a = str(artist_name_en or "").strip()
+    if en_t and _has_hangul(en_t):
+        en_t = ""
+    if en_a and _has_hangul(en_a):
+        en_a = ""
+
+    eff_en_a = en_a or (ko_a if not _has_hangul(ko_a) else "")
+    eff_en_t = en_t or (ko_t if not _has_hangul(ko_t) else "")
+
+    artist_diff = bool(eff_en_a and eff_en_a.lower() != ko_a.lower())
+    title_diff = bool(eff_en_t and eff_en_t.lower() != ko_t.lower())
+
+    if not artist_diff and not title_diff:
+        return {
+            "display_ko_part": ko_part,
+            "display_en_part": "",
+            "display_headline": ko_part,
+        }
+
+    if eff_en_a and eff_en_t:
+        en_part = f"({eff_en_a}) - ({eff_en_t})"
+    elif eff_en_a and artist_diff:
+        en_part = f"({eff_en_a})"
+    elif eff_en_t and title_diff:
+        en_part = f"({eff_en_t})"
+    else:
+        en_part = ""
+
+    return {
+        "display_ko_part": ko_part,
+        "display_en_part": en_part,
+        "display_headline": f"{ko_part} | {en_part}" if en_part else ko_part,
+    }
+
+
+def batch_lookup_itunes_kr(itunes_ids, record_metric=True):
+    """Apple iTunes Lookup API(country=KR&lang=ko_kr)로 트랙·앨범 ID의 한국 스토어 공식 한글 메타데이터를 일괄 조회합니다."""
+    clean_ids = [str(x).strip() for x in dict.fromkeys(itunes_ids or []) if str(x or "").strip().isdigit()]
+    tracks_map = {}
+    collections_map = {}
+    if not clean_ids:
+        return {"tracks": tracks_map, "collections": collections_map}
+
+    for i in range(0, len(clean_ids), 140):
+        chunk = clean_ids[i : i + 140]
+        params = {
+            "id": ",".join(chunk),
+            "country": "KR",
+            "lang": "ko_kr",
+            "limit": 200,
+        }
+        try:
+            if record_metric:
+                db.record_api_metric("music", hit=False)
+            resp = requests.get(ITUNES_LOOKUP_URL, params=params, timeout=7)
+            if resp.status_code != 200:
+                continue
+            for item in resp.json().get("results") or []:
+                wtype = item.get("wrapperType")
+                if wtype == "track" and item.get("trackId"):
+                    tracks_map[str(item["trackId"])] = item
+                elif wtype == "collection" and item.get("collectionId"):
+                    collections_map[str(item["collectionId"])] = item
+        except requests.exceptions.RequestException as exc:
+            logger.debug("iTunes KR 일괄 lookup 생략 (err=%s)", type(exc).__name__)
+            continue
+    return {"tracks": tracks_map, "collections": collections_map}
+
+
 def lookup_itunes_song_metadata(title, artist_name="", country="US", record_metric=True):
     """공식 Apple iTunes Search API로 곡의 정식 앨범명·가수·발매연도·장르·앨범아트를 조회합니다."""
     clean_title = (title or "").strip()
@@ -696,7 +971,7 @@ def _build_track_key(itunes_track_id=None, youtube_video_id=None, title="", arti
 
 
 def _batch_fetch_youtube_video_details(video_ids):
-    """YouTube Data API v3 videos.list(part=contentDetails,topicDetails)를 50곡 단위 일괄 조회(1유닛/50곡)합니다."""
+    """YouTube Data API v3 videos.list(part=snippet,contentDetails,topicDetails,localizations, hl=ko)를 50곡 단위 일괄 조회합니다."""
     yt_key = get_youtube_api_key()
     if not yt_key or not video_ids or not is_youtube_quota_available():
         return {}
@@ -707,8 +982,9 @@ def _batch_fetch_youtube_video_details(video_ids):
         chunk = unique_ids[i : i + 50]
         params = {
             "key": yt_key,
-            "part": "contentDetails,topicDetails",
+            "part": "snippet,contentDetails,topicDetails,localizations",
             "id": ",".join(chunk),
+            "hl": "ko",
         }
         try:
             db.record_api_metric("youtube", hit=False)
@@ -718,9 +994,21 @@ def _batch_fetch_youtube_video_details(video_ids):
             for item in r.json().get("items") or []:
                 vid = item.get("id")
                 if vid:
+                    sn = item.get("snippet") or {}
+                    locs = item.get("localizations") or {}
+                    ko_loc_title = (
+                        (locs.get("ko") or {}).get("title")
+                        or (sn.get("localized") or {}).get("title")
+                        or sn.get("title")
+                        or ""
+                    ).strip()
+                    en_loc_title = ((locs.get("en") or {}).get("title") or "").strip()
                     out[vid] = {
                         "duration_ms": parse_iso8601_duration_ms(item.get("contentDetails", {}).get("duration")),
                         "topics": item.get("topicDetails", {}).get("topicCategories") or [],
+                        "ko_title": ko_loc_title,
+                        "en_title": en_loc_title,
+                        "channel_title": (sn.get("channelTitle") or "").strip(),
                     }
         except requests.exceptions.RequestException:
             continue
@@ -805,10 +1093,14 @@ def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None
         vid = cand["vid"]
         existing = db.find_existing_music_track(youtube_video_id=vid)
         existing_subs = parse_subgenres_field(existing) if existing else []
-        yt_topics = yt_details_map.get(vid, {}).get("topics") or []
+        yt_info = yt_details_map.get(vid, {})
+        yt_topics = yt_info.get("topics") or []
         cand["topic_subgenres"] = map_raw_tags_to_ko_subgenres(yt_topics)
-        cand["yt_duration_ms"] = yt_details_map.get(vid, {}).get("duration_ms")
-        cand["parsed_artist"], cand["parsed_title"] = parse_video_music_title(cand["raw_title"], channel_title=cand["owner_ch"])
+        cand["yt_duration_ms"] = yt_info.get("duration_ms")
+        cand["yt_ko_title"] = yt_info.get("ko_title") or cand["raw_title"]
+        cand["parsed_artist"], cand["parsed_title"] = parse_video_music_title(
+            cand["yt_ko_title"], channel_title=cand["owner_ch"]
+        )
 
         if existing and existing.get("metadata_enriched"):
             if not existing_subs and cand["topic_subgenres"]:
@@ -852,7 +1144,15 @@ def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None
             for c_idx, it_meta, subs in pool.map(_worker, to_enrich_indices):
                 enriched_results[c_idx] = (it_meta, subs)
 
-    # 3단계: 정규화 트랙 조합 (메인 스레드)
+    # 2.5단계: iTunes trackId가 확보된 신규 곡에 대해 한국 스토어(country=KR&lang=ko_kr) 공식 한글 메타데이터 일괄 조회
+    found_tids = [
+        it_meta["itunes_track_id"]
+        for (it_meta, _) in enriched_results.values()
+        if it_meta and it_meta.get("itunes_track_id")
+    ]
+    kr_lookup_map = batch_lookup_itunes_kr(found_tids, record_metric=True)["tracks"] if found_tids else {}
+
+    # 3단계: 정규화 트랙 조합 (메인 스레드 · 한국곡 한글 우선 + 영문 병기 필드 적재)
     tracks = []
     prov_tag = f"ytmusic_{str(region_code).lower()}"
     for idx, cand in enumerate(parsed_candidates):
@@ -882,19 +1182,36 @@ def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None
                 )
             )
             merged_subs = subs or (parse_subgenres_field(matched_existing) if matched_existing else [])
+            kr_item = kr_lookup_map.get(str(it_meta.get("itunes_track_id") or "")) or {}
+            bi = resolve_korean_first_bilingual_fields(
+                en_title=it_meta.get("title"),
+                en_artist=it_meta.get("artist_name"),
+                en_album=it_meta.get("album_name") or f"{it_meta['title']} - Single",
+                en_genre=it_meta.get("genre") or "Music",
+                kr_title=kr_item.get("trackName"),
+                kr_artist=kr_item.get("artistName"),
+                kr_album=kr_item.get("collectionName"),
+                kr_genre=kr_item.get("primaryGenreName"),
+                yt_ko_title=cand.get("yt_ko_title") or cand["raw_title"],
+                yt_owner_ch=cand["owner_ch"],
+            )
             tracks.append(
                 {
                     "track_key": tkey,
-                    "title": it_meta["title"],
-                    "artist_name": it_meta["artist_name"],
-                    "album_name": it_meta.get("album_name") or f"{it_meta['title']} - Single",
+                    "title": bi["title"],
+                    "title_en": bi["title_en"],
+                    "artist_name": bi["artist_name"],
+                    "artist_name_en": bi["artist_name_en"],
+                    "album_name": bi["album_name"],
+                    "album_name_en": bi["album_name_en"],
+                    "is_korean": bi["is_korean"],
                     "album_key": it_meta.get("album_key"),
                     "itunes_collection_id": it_meta.get("itunes_collection_id"),
                     "track_number": it_meta.get("track_number"),
                     "disc_number": it_meta.get("disc_number"),
                     "release_year": it_meta.get("release_year") or cand["pub_year"],
                     "release_date": it_meta.get("release_date") or cand["pub_date"],
-                    "genre": it_meta.get("genre") or "Music",
+                    "genre": bi["genre"],
                     "subgenres": merged_subs,
                     "duration_ms": it_meta.get("duration_ms") or cand["yt_duration_ms"],
                     "itunes_track_id": it_meta.get("itunes_track_id"),
@@ -915,15 +1232,27 @@ def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None
                 artist_name=cand["parsed_artist"],
             )
             default_genre = "K-Pop" if str(region_code).upper() == "KR" else "Music"
+            bi = resolve_korean_first_bilingual_fields(
+                en_title="" if _has_hangul(cand["parsed_title"]) else cand["parsed_title"],
+                en_artist="" if _has_hangul(cand["parsed_artist"]) else cand["parsed_artist"],
+                en_album=f"{cand['parsed_title']} - Single",
+                en_genre=default_genre if subs else ("Music" if str(region_code).upper() != "KR" else "K-Pop"),
+                yt_ko_title=cand.get("yt_ko_title") or cand["raw_title"],
+                yt_owner_ch=cand["owner_ch"],
+            )
             tracks.append(
                 {
                     "track_key": tkey,
-                    "title": cand["parsed_title"],
-                    "artist_name": cand["parsed_artist"],
-                    "album_name": f"{cand['parsed_title']} - Single",
+                    "title": bi["title"],
+                    "title_en": bi["title_en"],
+                    "artist_name": bi["artist_name"],
+                    "artist_name_en": bi["artist_name_en"],
+                    "album_name": bi["album_name"],
+                    "album_name_en": bi["album_name_en"],
+                    "is_korean": bi["is_korean"],
                     "release_year": cand["pub_year"],
                     "release_date": cand["pub_date"],
-                    "genre": default_genre if subs else ("Music" if str(region_code).upper() != "KR" else "K-Pop"),
+                    "genre": bi["genre"],
                     "subgenres": subs,
                     "duration_ms": cand["yt_duration_ms"],
                     "itunes_track_id": None,
@@ -1082,13 +1411,41 @@ def serialize_music_track(row, rank_order=None):
     if not artwork_cache_url and play_yt_id:
         artwork_cache_url = media_store.build_yt_thumb_cache_url(play_yt_id)
 
-    title = (row.get("title") or "").strip()
-    artist = (row.get("artist_name") or "Unknown Artist").strip()
-    album_name_val = row.get("album_name") or f"{title} - Single"
+    raw_title = (row.get("title") or "").strip()
+    raw_artist = (row.get("artist_name") or "Unknown Artist").strip()
+    raw_title_en = (row.get("title_en") or "").strip() or None
+    raw_artist_en = (row.get("artist_name_en") or "").strip() or None
+    album_name_val = row.get("album_name") or f"{raw_title} - Single"
+    album_name_en_val = (row.get("album_name_en") or "").strip() or None
     dur_ms = row.get("duration_ms")
     primary_genre = (row.get("genre") or "").strip() or "Music"
     subgenres = parse_subgenres_field(row)
     genre_display = build_genre_display(primary_genre, subgenres)
+
+    is_kr = bool(row.get("is_korean")) or detect_is_korean_song(
+        genre=primary_genre,
+        title=raw_title,
+        artist_name=raw_artist,
+    )
+    if is_kr:
+        title, sp_t_en = split_bilingual_ko_en_token(raw_title, known_en=raw_title_en or "")
+        artist, sp_a_en = split_bilingual_ko_en_token(raw_artist, known_en=raw_artist_en or "")
+        title_en = raw_title_en or (sp_t_en if sp_t_en and not _has_hangul(sp_t_en) else None)
+        artist_en = raw_artist_en or (sp_a_en if sp_a_en and not _has_hangul(sp_a_en) else None)
+    else:
+        title = raw_title
+        artist = raw_artist
+        title_en = None
+        artist_en = None
+        album_name_en_val = None
+
+    bi_disp = build_bilingual_track_display(
+        title=title,
+        artist_name=artist,
+        title_en=title_en,
+        artist_name_en=artist_en,
+        is_korean=is_kr,
+    )
     alb_type_code, alb_type_label = classify_album_release_type(
         album_name=album_name_val,
         genre=primary_genre,
@@ -1101,8 +1458,15 @@ def serialize_music_track(row, rank_order=None):
         "rank": rank_order if rank_order is not None else row.get("rank_order"),
         "track_key": row.get("track_key"),
         "title": title,
+        "title_en": title_en,
         "artist_name": artist,
+        "artist_name_en": artist_en,
         "album_name": album_name_val,
+        "album_name_en": album_name_en_val,
+        "is_korean": is_kr,
+        "display_ko_part": bi_disp["display_ko_part"],
+        "display_en_part": bi_disp["display_en_part"],
+        "display_headline": bi_disp["display_headline"],
         "album_key": row.get("album_key"),
         "album_type": alb_type_code,
         "album_type_label": alb_type_label,
@@ -1415,13 +1779,14 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
 
     album_key = f"itunes_alb_{cid}"
     first_t = track_raws[0]
-    album_name = (
+    en_album_name = (
         coll_raw.get("collectionName")
         or first_t.get("collectionName")
+        or (clicked_track or {}).get("album_name_en")
         or (clicked_track or {}).get("album_name")
         or f"{first_t.get('trackName')} - Single"
     ).strip()
-    album_artist = (
+    en_album_artist = (
         coll_raw.get("artistName")
         or first_t.get("collectionArtistName")
         or first_t.get("artistName")
@@ -1429,16 +1794,39 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
     ).strip()
     rel_date = str(coll_raw.get("releaseDate") or first_t.get("releaseDate") or "").strip()[:10] or None
     rel_year = _extract_year(rel_date)
-    genre = (coll_raw.get("primaryGenreName") or first_t.get("primaryGenreName") or "Music").strip()
+    en_genre = (coll_raw.get("primaryGenreName") or first_t.get("primaryGenreName") or "Music").strip()
     art_600 = _upgrade_itunes_artwork(coll_raw.get("artworkUrl100") or first_t.get("artworkUrl100"), size=600)
     art_300 = _upgrade_itunes_artwork(coll_raw.get("artworkUrl100") or first_t.get("artworkUrl100"), size=300)
     alb_art_file = f"alb_{cid}.jpg" if art_600 else None
+
+    # 한국 스토어(country=KR&lang=ko_kr) 공식 한글 앨범·전 트랙 메타데이터 1회 일괄 조회
+    all_tids = [str(x.get("trackId") or "").strip() for x in track_raws if x.get("trackId")]
+    kr_bundle = batch_lookup_itunes_kr([cid] + all_tids, record_metric=True)
+    kr_coll = kr_bundle["collections"].get(cid) or {}
+    kr_tracks_by_id = kr_bundle["tracks"]
+
+    alb_bi = resolve_korean_first_bilingual_fields(
+        en_title=en_album_name,
+        en_artist=en_album_artist,
+        en_album=en_album_name,
+        en_genre=en_genre,
+        kr_title=kr_coll.get("collectionName"),
+        kr_artist=kr_coll.get("artistName"),
+        kr_album=kr_coll.get("collectionName"),
+        kr_genre=kr_coll.get("primaryGenreName"),
+    )
+    album_name = alb_bi["album_name"]
+    album_name_en = alb_bi["album_name_en"]
+    album_artist = alb_bi["artist_name"]
+    album_artist_en = alb_bi["artist_name_en"]
+    genre = alb_bi["genre"]
+    album_is_korean = alb_bi["is_korean"]
 
     # 앨범 세부 장르 교차 조회 (클릭 트랙의 기존 세부 장르 + Deezer + MusicBrainz)
     seed_subs = parse_subgenres_field(clicked_track) if clicked_track else []
     album_subgenres = list(seed_subs)
     if not [s for s in album_subgenres if s != "팝"]:
-        for ds in enrich_subgenres_for_track(genre, first_t.get("trackName") or album_name, album_artist, use_musicbrainz=True):
+        for ds in enrich_subgenres_for_track(en_genre, first_t.get("trackName") or en_album_name, en_album_artist, use_musicbrainz=True):
             if ds not in album_subgenres:
                 album_subgenres.append(ds)
     album_subgenres = album_subgenres[:3]
@@ -1448,11 +1836,28 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
     clicked_tid = str((clicked_track or {}).get("itunes_track_id") or "").strip()
     clicked_tkey = (clicked_track or {}).get("track_key")
     clicked_norm_title = _normalize_token((clicked_track or {}).get("title"))
+    clicked_norm_title_en = _normalize_token((clicked_track or {}).get("title_en"))
 
     for idx, item in enumerate(track_raws, start=1):
         tid = str(item.get("trackId") or "").strip()
-        t_title = (item.get("trackName") or "").strip()
-        t_artist = (item.get("artistName") or album_artist).strip()
+        en_t_title = (item.get("trackName") or "").strip()
+        en_t_artist = (item.get("artistName") or en_album_artist).strip()
+        kr_t_item = kr_tracks_by_id.get(tid) or {}
+        trk_bi = resolve_korean_first_bilingual_fields(
+            en_title=en_t_title,
+            en_artist=en_t_artist,
+            en_album=en_album_name,
+            en_genre=(item.get("primaryGenreName") or en_genre).strip(),
+            kr_title=kr_t_item.get("trackName"),
+            kr_artist=kr_t_item.get("artistName") or kr_coll.get("artistName"),
+            kr_album=kr_t_item.get("collectionName") or kr_coll.get("collectionName"),
+            kr_genre=kr_t_item.get("primaryGenreName") or kr_coll.get("primaryGenreName"),
+        )
+        if album_is_korean and not trk_bi["is_korean"]:
+            trk_bi["is_korean"] = 1
+            trk_bi["title_en"] = en_t_title if not _has_hangul(en_t_title) else None
+            trk_bi["artist_name_en"] = en_t_artist if not _has_hangul(en_t_artist) else None
+
         t_dur = item.get("trackTimeMillis")
         if isinstance(t_dur, (int, float)) and t_dur > 0:
             total_dur += int(t_dur)
@@ -1461,10 +1866,13 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         t_rel = str(item.get("releaseDate") or rel_date or "").strip()[:10] or None
         t_art = _upgrade_itunes_artwork(item.get("artworkUrl100"), size=300) or art_300
 
-        existing = db.find_existing_music_track(itunes_track_id=tid, title=t_title, artist_name=t_artist)
+        existing = db.find_existing_music_track(itunes_track_id=tid, title=trk_bi["title"], artist_name=trk_bi["artist_name"])
+        norm_en_t = _normalize_token(en_t_title)
+        norm_ko_t = _normalize_token(trk_bi["title"])
         if clicked_track and clicked_tkey and (
             (clicked_tid and tid == clicked_tid)
-            or (not clicked_tid and clicked_norm_title and _normalize_token(t_title) == clicked_norm_title)
+            or (not clicked_tid and clicked_norm_title and clicked_norm_title in (norm_en_t, norm_ko_t))
+            or (not clicked_tid and clicked_norm_title_en and clicked_norm_title_en in (norm_en_t, norm_ko_t))
         ):
             tkey = clicked_tkey
             yt_vid = clicked_track.get("youtube_video_id") or (existing.get("youtube_video_id") if existing else None)
@@ -1476,7 +1884,7 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
             aud_vid = existing.get("audio_youtube_id")
             mv_id = existing.get("movie_id")
         else:
-            tkey = _build_track_key(itunes_track_id=tid, title=t_title, artist_name=t_artist)
+            tkey = _build_track_key(itunes_track_id=tid, title=trk_bi["title"], artist_name=trk_bi["artist_name"])
             yt_vid = None
             aud_vid = None
             mv_id = None
@@ -1489,16 +1897,20 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         normalized_tracks.append(
             {
                 "track_key": tkey,
-                "title": t_title,
-                "artist_name": t_artist,
+                "title": trk_bi["title"],
+                "title_en": trk_bi["title_en"],
+                "artist_name": trk_bi["artist_name"],
+                "artist_name_en": trk_bi["artist_name_en"],
                 "album_name": album_name,
+                "album_name_en": album_name_en,
+                "is_korean": trk_bi["is_korean"],
                 "album_key": album_key,
                 "itunes_collection_id": cid,
                 "track_number": int(t_num),
                 "disc_number": int(d_num),
                 "release_year": _extract_year(t_rel) or rel_year,
                 "release_date": t_rel,
-                "genre": (item.get("primaryGenreName") or genre).strip(),
+                "genre": trk_bi["genre"],
                 "subgenres": trk_subs[:3],
                 "duration_ms": int(t_dur) if isinstance(t_dur, (int, float)) else None,
                 "itunes_track_id": tid or None,
@@ -1513,6 +1925,9 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
             }
         )
 
+    if any(t.get("is_korean") for t in normalized_tracks):
+        album_is_korean = 1
+
     alb_type_code, _ = classify_album_release_type(
         album_name=album_name,
         track_count=len(normalized_tracks),
@@ -1525,7 +1940,10 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         "album_key": album_key,
         "itunes_collection_id": cid,
         "album_name": album_name,
+        "album_name_en": album_name_en if album_is_korean else None,
         "artist_name": album_artist,
+        "artist_name_en": album_artist_en if album_is_korean else None,
+        "is_korean": album_is_korean,
         "release_year": rel_year,
         "release_date": rel_date,
         "genre": genre,
@@ -1557,8 +1975,26 @@ def serialize_music_album(album_row, track_rows):
         total_ms = sum(int(t.get("duration_ms") or 0) for t in serialized_tracks) or None
 
     album_name = (album_row.get("album_name") or "").strip()
+    album_name_en = (album_row.get("album_name_en") or "").strip() or None
     artist_name = (album_row.get("artist_name") or "Unknown Artist").strip()
+    artist_name_en = (album_row.get("artist_name_en") or "").strip() or None
     primary_genre = (album_row.get("genre") or "").strip() or "Music"
+    alb_is_korean = (
+        bool(album_row.get("is_korean"))
+        or any(st.get("is_korean") for st in serialized_tracks)
+        or detect_is_korean_song(genre=primary_genre, title=album_name, artist_name=artist_name)
+    )
+    if not alb_is_korean:
+        album_name_en = None
+        artist_name_en = None
+
+    alb_bi_disp = build_bilingual_track_display(
+        title=album_name,
+        artist_name=artist_name,
+        title_en=album_name_en,
+        artist_name_en=artist_name_en,
+        is_korean=alb_is_korean,
+    )
     alb_subs = parse_subgenres_field(album_row)
     if not alb_subs:
         for st in serialized_tracks:
@@ -1581,7 +2017,13 @@ def serialize_music_album(album_row, track_rows):
         "album_key": album_row.get("album_key"),
         "itunes_collection_id": album_row.get("itunes_collection_id"),
         "album_name": album_name,
+        "album_name_en": album_name_en,
         "artist_name": artist_name,
+        "artist_name_en": artist_name_en,
+        "is_korean": alb_is_korean,
+        "display_ko_part": alb_bi_disp["display_ko_part"],
+        "display_en_part": alb_bi_disp["display_en_part"],
+        "display_headline": alb_bi_disp["display_headline"],
         "release_year": album_row.get("release_year"),
         "release_date": album_row.get("release_date"),
         "genre": primary_genre,
@@ -1797,7 +2239,10 @@ def get_or_sync_track_album(track_key):
         "album_key": single_key,
         "itunes_collection_id": None,
         "album_name": track.get("album_name") or f"{track['title']} - Single",
+        "album_name_en": track.get("album_name_en"),
         "artist_name": track.get("artist_name") or "Unknown Artist",
+        "artist_name_en": track.get("artist_name_en"),
+        "is_korean": 1 if track.get("is_korean") else 0,
         "release_year": track.get("release_year"),
         "release_date": track.get("release_date"),
         "genre": track.get("genre") or "Music",
@@ -1820,4 +2265,111 @@ def get_or_sync_track_album(track_key):
         "tracks": bundle["tracks"],
         "selected_track_key": track["track_key"],
         "cached": False,
+    }
+
+
+def backfill_korean_bilingual_metadata():
+    """DB에 이미 캐시된 한국곡 트랙·앨범을 한국어 우선 + 영문 병기 메타데이터로 일괄 갱신합니다."""
+    with db.get_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(f"SELECT * FROM {db.CACHE_SCHEMA}.music_tracks")
+        all_tracks = [dict(r) for r in cur.fetchall()]
+        cur.execute(f"SELECT * FROM {db.CACHE_SCHEMA}.music_albums")
+        all_albums = [dict(r) for r in cur.fetchall()]
+
+    tids = [str(r["itunes_track_id"]).strip() for r in all_tracks if r.get("itunes_track_id")]
+    cids = [str(a["itunes_collection_id"]).strip() for a in all_albums if a.get("itunes_collection_id")]
+    kr_bundle = batch_lookup_itunes_kr(cids + tids, record_metric=False)
+    kr_tracks_map = kr_bundle["tracks"]
+    kr_colls_map = kr_bundle["collections"]
+
+    yt_ids_needing_ko = [
+        str(r["youtube_video_id"]).strip()
+        for r in all_tracks
+        if r.get("youtube_video_id") and not kr_tracks_map.get(str(r.get("itunes_track_id") or "").strip())
+    ]
+    yt_details = _batch_fetch_youtube_video_details(yt_ids_needing_ko) if yt_ids_needing_ko else {}
+
+    updated_tracks = []
+    for r in all_tracks:
+        tid = str(r.get("itunes_track_id") or "").strip()
+        vid = str(r.get("youtube_video_id") or "").strip()
+        kr_item = kr_tracks_map.get(tid) or {}
+        yt_info = yt_details.get(vid) or {}
+
+        cur_title = (r.get("title") or "").strip()
+        cur_artist = (r.get("artist_name") or "").strip()
+        cur_album = (r.get("album_name") or "").strip()
+        cur_genre = (r.get("genre") or "").strip()
+
+        en_t = (r.get("title_en") or "").strip() or (cur_title if not _has_hangul(cur_title) else "")
+        en_a = (r.get("artist_name_en") or "").strip() or (cur_artist if not _has_hangul(cur_artist) else "")
+        en_alb = (r.get("album_name_en") or "").strip() or (cur_album if not _has_hangul(cur_album) else "")
+
+        bi = resolve_korean_first_bilingual_fields(
+            en_title=en_t,
+            en_artist=en_a,
+            en_album=en_alb,
+            en_genre=cur_genre,
+            kr_title=kr_item.get("trackName") or (cur_title if _has_hangul(cur_title) else ""),
+            kr_artist=kr_item.get("artistName") or (cur_artist if _has_hangul(cur_artist) else ""),
+            kr_album=kr_item.get("collectionName") or (cur_album if _has_hangul(cur_album) else ""),
+            kr_genre=kr_item.get("primaryGenreName"),
+            yt_ko_title=yt_info.get("ko_title") or "",
+            yt_owner_ch=yt_info.get("channel_title") or "",
+        )
+        patched = dict(r)
+        patched["title"] = bi["title"]
+        patched["title_en"] = bi["title_en"]
+        patched["artist_name"] = bi["artist_name"]
+        patched["artist_name_en"] = bi["artist_name_en"]
+        patched["album_name"] = bi["album_name"]
+        patched["album_name_en"] = bi["album_name_en"]
+        patched["is_korean"] = bi["is_korean"]
+        patched["genre"] = bi["genre"]
+        updated_tracks.append(patched)
+
+    if updated_tracks:
+        db.upsert_music_tracks(updated_tracks)
+
+    tracks_by_alb = {}
+    for tr in updated_tracks:
+        ak = tr.get("album_key")
+        if ak:
+            tracks_by_alb.setdefault(ak, []).append(tr)
+
+    updated_albums = 0
+    for a in all_albums:
+        cid = str(a.get("itunes_collection_id") or "").strip()
+        kr_coll = kr_colls_map.get(cid) or {}
+        cur_name = (a.get("album_name") or "").strip()
+        cur_artist = (a.get("artist_name") or "").strip()
+        en_alb = (a.get("album_name_en") or "").strip() or (cur_name if not _has_hangul(cur_name) else "")
+        en_art = (a.get("artist_name_en") or "").strip() or (cur_artist if not _has_hangul(cur_artist) else "")
+        alb_bi = resolve_korean_first_bilingual_fields(
+            en_title=en_alb,
+            en_artist=en_art,
+            en_album=en_alb,
+            en_genre=a.get("genre") or "",
+            kr_title=kr_coll.get("collectionName") or (cur_name if _has_hangul(cur_name) else ""),
+            kr_artist=kr_coll.get("artistName") or (cur_artist if _has_hangul(cur_artist) else ""),
+            kr_album=kr_coll.get("collectionName") or (cur_name if _has_hangul(cur_name) else ""),
+            kr_genre=kr_coll.get("primaryGenreName"),
+        )
+        alb_trks = tracks_by_alb.get(a["album_key"], [])
+        is_kr_alb = alb_bi["is_korean"] or (1 if any(t.get("is_korean") for t in alb_trks) else 0)
+        patched_a = dict(a)
+        patched_a["album_name"] = alb_bi["album_name"]
+        patched_a["album_name_en"] = alb_bi["album_name_en"] if is_kr_alb else None
+        patched_a["artist_name"] = alb_bi["artist_name"]
+        patched_a["artist_name_en"] = alb_bi["artist_name_en"] if is_kr_alb else None
+        patched_a["is_korean"] = is_kr_alb
+        patched_a["genre"] = alb_bi["genre"]
+        db.upsert_music_album(patched_a)
+        updated_albums += 1
+
+    return {
+        "tracks_processed": len(updated_tracks),
+        "korean_tracks": sum(1 for t in updated_tracks if t.get("is_korean")),
+        "albums_processed": updated_albums,
     }

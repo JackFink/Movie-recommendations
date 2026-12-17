@@ -1183,6 +1183,72 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     assert music_client.classify_album_release_type("LEMONADE - The 2nd Album", track_count=10) == ("studio", "정규앨범")
     assert music_client.classify_album_release_type("어벤져스: 둠스데이 OST", track_count=12, genre="Soundtrack") == ("ost", "OST")
 
+    # 1-b) 한국곡 한글 우선(미존재 시 영문 폴백) + 한·영 병기('악뮤 - 손님 | (AKMU) - (The Guest)') 및 해외곡 미적용 검증
+    bi_kr = music_client.resolve_korean_first_bilingual_fields(
+        en_title="The Guest",
+        en_artist="AKMU",
+        en_album="The Guest - Single",
+        en_genre="Korean Rock",
+        kr_title="손님",
+        kr_artist="악뮤",
+        kr_album="손님 - Single",
+        kr_genre="한국 록",
+    )
+    assert bi_kr["is_korean"] == 1
+    assert bi_kr["title"] == "손님"
+    assert bi_kr["title_en"] == "The Guest"
+    assert bi_kr["artist_name"] == "악뮤"
+    assert bi_kr["artist_name_en"] == "AKMU"
+    assert bi_kr["genre"] == "한국 록"
+    disp_kr = music_client.build_bilingual_track_display(
+        bi_kr["title"], bi_kr["artist_name"], bi_kr["title_en"], bi_kr["artist_name_en"], is_korean=True
+    )
+    assert disp_kr["display_headline"] == "악뮤 - 손님 | (AKMU) - (The Guest)"
+
+    # KR 스토어 미등록 한국곡은 영문으로 정상 폴백
+    bi_fallback = music_client.resolve_korean_first_bilingual_fields(
+        en_title="KISS N TELL",
+        en_artist="aespa",
+        en_album="KISS N TELL - EP",
+        en_genre="K-Pop",
+    )
+    assert bi_fallback["is_korean"] == 1
+    assert bi_fallback["title"] == "KISS N TELL"
+    assert bi_fallback["artist_name"] == "aespa"
+    disp_fb = music_client.build_bilingual_track_display(
+        bi_fallback["title"], bi_fallback["artist_name"], bi_fallback["title_en"], bi_fallback["artist_name_en"], is_korean=True
+    )
+    assert disp_fb["display_headline"] == "aespa - KISS N TELL"
+
+    # KR 스토어 제목에 영문 괄호가 이미 붙어 있는 경우('백화요란 (Inside Out)') 중복 없이 분리
+    bi_embedded = music_client.resolve_korean_first_bilingual_fields(
+        en_title="Inside Out",
+        en_artist="RESCENE",
+        en_genre="K-Pop",
+        kr_title="백화요란 (Inside Out)",
+        kr_artist="리센느",
+    )
+    disp_emb = music_client.build_bilingual_track_display(
+        bi_embedded["title"], bi_embedded["artist_name"], bi_embedded["title_en"], bi_embedded["artist_name_en"], is_korean=True
+    )
+    assert disp_emb["display_headline"] == "리센느 - 백화요란 | (RESCENE) - (Inside Out)"
+
+    # 해외 팝 및 J-Pop 등 비한국곡은 한글 음차나 병기를 적용하지 않음
+    bi_foreign = music_client.resolve_korean_first_bilingual_fields(
+        en_title="Melt ice cream",
+        en_artist="TRAP CHICK",
+        en_genre="J-Pop",
+        kr_title="Melt ice cream",
+        kr_artist="트랩칙",
+        kr_genre="J-Pop",
+    )
+    assert bi_foreign["is_korean"] == 0
+    assert bi_foreign["artist_name"] == "TRAP CHICK"
+    disp_for = music_client.build_bilingual_track_display(
+        bi_foreign["title"], bi_foreign["artist_name"], bi_foreign["title_en"], bi_foreign["artist_name_en"], is_korean=False
+    )
+    assert disp_for["display_headline"] == "TRAP CHICK - Melt ice cream"
+
     # 2) 고정 20곡이 아니라 차트 원본 곡수(예: 57곡) 그대로 유동 노출되는지 검증
     dynamic_tracks = []
     ordered_keys = []
@@ -1219,10 +1285,34 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     assert payload["items"][0]["play_youtube_id"] == "aud00000001"
     assert payload["items"][0]["youtube_music_url"] == "https://music.youtube.com/watch?v=aud00000001"
 
-    # 세부 장르 키워드로도 누적 음원 카탈로그 검색이 동작하는지 검증
+    # 세부 장르 키워드 및 한·영 병기 키워드로도 누적 음원 카탈로그 검색이 동작하는지 검증
     rcat = client.get("/api/music/tracks?q=싱어송라이터")
     assert rcat.status_code == 200
     assert rcat.get_json()["total"] == 28
+
+    db.upsert_music_tracks(
+        [
+            {
+                "track_key": "itunes_6839971217",
+                "title": "손님",
+                "title_en": "The Guest",
+                "artist_name": "악뮤",
+                "artist_name_en": "AKMU",
+                "album_name": "손님 - Single",
+                "album_name_en": "The Guest - Single",
+                "is_korean": 1,
+                "release_year": 2026,
+                "genre": "한국 록",
+                "source_provider": "ytmusic_kr",
+                "metadata_enriched": 1,
+            }
+        ]
+    )
+    for q_kw in ("악뮤", "AKMU", "손님", "The Guest"):
+        rq = client.get(f"/api/music/tracks?q={q_kw}")
+        assert rq.status_code == 200
+        q_items = rq.get_json()["items"]
+        assert any(it["track_key"] == "itunes_6839971217" and it["display_headline"] == "악뮤 - 손님 | (AKMU) - (The Guest)" for it in q_items)
 
 
 def test_music_chart_ui_and_icon_only_shortcuts(client):
@@ -1231,8 +1321,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=27" in index_html
-    assert "./app.js?v=27" in index_html
+    assert "./styles.css?v=28" in index_html
+    assert "./app.js?v=28" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1252,8 +1342,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=27" in music_html
-        assert "./app.js?v=27" in music_html
+        assert "./styles.css?v=28" in music_html
+        assert "./app.js?v=28" in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
@@ -1336,6 +1426,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert "album-genre-badge" in js
     assert "album-release-type-badge" in js
     assert js.index('class="album-genre-badge"') < js.index('class="album-release-type-badge')
+    assert ".music-bilingual-en {" in css
+    assert "formatKoreanBilingualHeadlineHtml" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

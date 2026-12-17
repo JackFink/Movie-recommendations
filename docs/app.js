@@ -2731,6 +2731,24 @@
         }).join('');
     }
 
+    function formatKoreanBilingualHeadlineHtml(item) {
+        const koPart = (item.display_ko_part || `${item.artist_name || ''} - ${item.title || ''}`).trim();
+        const enPart = item.is_korean ? String(item.display_en_part || '').trim() : '';
+        if (!enPart) {
+            return escapeHtml(koPart);
+        }
+        return `${escapeHtml(koPart)}<span class="music-bilingual-sep" aria-hidden="true"> | </span><span class="music-bilingual-en">${escapeHtml(enPart)}</span>`;
+    }
+
+    function formatKoreanBilingualSingleFieldHtml(koVal, enVal, isKorean) {
+        const ko = String(koVal || '').trim();
+        const en = isKorean ? String(enVal || '').trim() : '';
+        if (!en || !ko || en.toLowerCase() === ko.toLowerCase()) {
+            return escapeHtml(ko);
+        }
+        return `${escapeHtml(ko)}<span class="music-bilingual-sep" aria-hidden="true"> | </span><span class="music-bilingual-en">(${escapeHtml(en)})</span>`;
+    }
+
     function buildMusicTrackRowHtml(item, showRank = true) {
         const rankNum = Number(item.rank || 0);
         const rankClass = rankNum > 0 && rankNum <= 3 ? 'music-rank-num top-rank' : 'music-rank-num';
@@ -2746,12 +2764,15 @@
         const ytAttr = escapeHtml(item.youtube_video_id || item.play_youtube_id || '');
         const previewAttr = escapeHtml(item.preview_url || '');
         const tkeyAttr = escapeHtml(item.track_key || '');
-        const playLabel = `${item.artist_name} - ${item.title}`;
+        const playLabel = (item.display_headline || `${item.artist_name} - ${item.title}`).trim();
+        const headlineHtml = formatKoreanBilingualHeadlineHtml(item);
 
         const yearHtml = item.release_year
             ? `<span class="music-meta-year">${escapeHtml(String(item.release_year))}</span>`
             : '';
-        const albumText = item.album_name ? escapeHtml(item.album_name) : '';
+        const albumHtml = item.album_name
+            ? formatKoreanBilingualSingleFieldHtml(item.album_name, item.album_name_en, Boolean(item.is_korean))
+            : '';
         const genreLabel = (item.genre_display || item.genre || '').trim();
         const genreHtml = genreLabel && genreLabel !== 'Music'
             ? `<span class="music-meta-genre">${escapeHtml(genreLabel)}</span>`
@@ -2774,10 +2795,9 @@
                 <div class="music-track-meta">
                     <button type="button" class="music-track-title-btn js-play-music-track"
                         data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}"
-                        data-label="${escapeHtml(playLabel)}">${escapeHtml(item.title)}</button>
+                        data-label="${escapeHtml(playLabel)}">${headlineHtml}</button>
                     <div class="music-track-subline">
-                        <span class="music-meta-artist">${escapeHtml(item.artist_name)}</span>
-                        ${albumText ? `<span class="music-meta-sep" aria-hidden="true">·</span><button type="button" class="music-track-title-btn js-play-music-track" style="font-size:0.79rem;font-weight:500;color:var(--text-secondary);" data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}" data-label="${escapeHtml(playLabel)}" title="앨범 전체 수록곡 보기">${albumText}</button>` : ''}
+                        ${albumHtml ? `<button type="button" class="music-track-title-btn js-play-music-track" style="font-size:0.79rem;font-weight:500;color:var(--text-secondary);" data-track-key="${tkeyAttr}" data-yt-id="${ytAttr}" data-preview-url="${previewAttr}" data-label="${escapeHtml(playLabel)}" title="앨범 전체 수록곡 보기">앨범: ${albumHtml}</button>` : ''}
                         ${yearHtml}
                         ${genreHtml}
                         ${movieBtnHtml}
@@ -2957,13 +2977,14 @@
             const isPlaying = t.track_key === state.activeAlbumTrackKey;
             const durText = t.duration_label || '';
             const trkGenre = (t.genre_display || '').trim();
-            const subInfo = [t.artist_name, (trkGenre && trkGenre !== albGenreText) ? trkGenre : ''].filter(Boolean).join(' · ');
+            const subGenreInfo = (trkGenre && trkGenre !== albGenreText) ? trkGenre : '';
+            const trkHeadlineHtml = formatKoreanBilingualHeadlineHtml(t);
             return `
                 <div class="album-track-item ${isPlaying ? 'playing' : ''}" data-album-track-key="${escapeHtml(t.track_key)}">
                     <span class="album-trk-num">${isPlaying ? '▶' : escapeHtml(String(trkNum))}</span>
                     <button type="button" class="album-trk-select-btn js-select-album-track" data-track-key="${escapeHtml(t.track_key)}">
-                        <span class="album-trk-title">${escapeHtml(t.title)}</span>
-                        <span class="album-trk-artist">${escapeHtml(subInfo)}</span>
+                        <span class="album-trk-title">${trkHeadlineHtml}</span>
+                        ${subGenreInfo ? `<span class="album-trk-artist">${escapeHtml(subGenreInfo)}</span>` : ''}
                     </button>
                     <span class="album-trk-duration">${escapeHtml(durText)}</span>
                     <div class="music-platform-icons" role="group" aria-label="${escapeHtml(t.title)} 스트리밍 바로가기">
@@ -2973,13 +2994,16 @@
             `;
         }).join('');
 
+        const albTitleHtml = formatKoreanBilingualSingleFieldHtml(alb.album_name, alb.album_name_en, Boolean(alb.is_korean));
+        const albArtistHtml = formatKoreanBilingualSingleFieldHtml(alb.artist_name, alb.artist_name_en, Boolean(alb.is_korean));
+
         els.musicAlbumModalBody.innerHTML = `
             <div class="album-detail-hero">
                 <div class="album-hero-cover-wrap">${coverHtml}</div>
                 <div class="album-hero-info">
                     <div class="album-hero-badges">${heroBadgesHtml}</div>
-                    <h3 class="album-hero-title">${escapeHtml(alb.album_name)}</h3>
-                    <div class="album-hero-artist">${escapeHtml(alb.artist_name)}</div>
+                    <h3 class="album-hero-title">${albTitleHtml}</h3>
+                    <div class="album-hero-artist">${albArtistHtml}</div>
                     <div class="album-hero-stats">${escapeHtml(statsLine)}</div>
                     <div class="album-hero-platforms" role="group" aria-label="앨범 스트리밍 서비스 바로가기">
                         ${buildAlbumHeaderPlatformIconsHtml(alb)}
@@ -3072,8 +3096,9 @@
         }
 
         const nowLabel = document.getElementById('albumNowPlayingLabel');
+        const trkHeadlineText = (target.display_headline || `${target.artist_name} - ${target.title}`).trim();
         if (nowLabel) {
-            nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
+            nowLabel.textContent = `${trkNum}. ${trkHeadlineText}`;
         }
 
         const videoPane = document.getElementById('albumVideoPane');
@@ -3128,7 +3153,7 @@
                 if (seq !== state.albumPlaySeq) return;
             }
             if (nowLabel) {
-                nowLabel.textContent = `${trkNum}. ${target.title} — ${target.artist_name}`;
+                nowLabel.textContent = `${trkNum}. ${trkHeadlineText}`;
             }
         }
 
@@ -3265,7 +3290,7 @@
 
     function exportMusicCatalogCsv() {
         const rows = state.musicCatalogItems || [];
-        const headers = ['title', 'artist_name', 'album_name', 'track_number', 'disc_number', 'release_year', 'release_date', 'genre', 'subgenres_text', 'genre_display', 'source_provider', 'youtube_video_id', 'audio_youtube_id', 'itunes_track_id', 'itunes_collection_id'];
+        const headers = ['title', 'title_en', 'artist_name', 'artist_name_en', 'album_name', 'album_name_en', 'is_korean', 'display_headline', 'album_type_label', 'track_number', 'disc_number', 'release_year', 'release_date', 'genre', 'subgenres_text', 'genre_display', 'source_provider', 'youtube_video_id', 'audio_youtube_id', 'itunes_track_id', 'itunes_collection_id'];
         const escapeCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const lines = [headers.join(',')].concat(
             rows.map((r) => {

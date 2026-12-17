@@ -364,7 +364,10 @@ def init_db():
             album_key TEXT PRIMARY KEY,
             itunes_collection_id TEXT,
             album_name TEXT NOT NULL,
+            album_name_en TEXT,
             artist_name TEXT NOT NULL,
+            artist_name_en TEXT,
+            is_korean INTEGER NOT NULL DEFAULT 0,
             release_year INTEGER,
             release_date TEXT,
             genre TEXT,
@@ -386,8 +389,12 @@ def init_db():
         CREATE TABLE IF NOT EXISTS {CACHE_SCHEMA}.music_tracks (
             track_key TEXT PRIMARY KEY,
             title TEXT NOT NULL,
+            title_en TEXT,
             artist_name TEXT NOT NULL,
+            artist_name_en TEXT,
             album_name TEXT,
+            album_name_en TEXT,
+            is_korean INTEGER NOT NULL DEFAULT 0,
             album_key TEXT,
             itunes_collection_id TEXT,
             track_number INTEGER,
@@ -497,6 +504,14 @@ def init_db():
                 )
             if "audio_youtube_id" not in mt_cols:
                 cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN audio_youtube_id TEXT")
+            if "title_en" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN title_en TEXT")
+            if "artist_name_en" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN artist_name_en TEXT")
+            if "album_name_en" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN album_name_en TEXT")
+            if "is_korean" not in mt_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN is_korean INTEGER NOT NULL DEFAULT 0")
 
             cur.execute(f"PRAGMA {CACHE_SCHEMA}.table_info(music_albums)")
             ma_cols = {dict(r)["name"] for r in cur.fetchall()}
@@ -506,6 +521,12 @@ def init_db():
                 )
             if "album_type" not in ma_cols:
                 cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN album_type TEXT")
+            if "album_name_en" not in ma_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN album_name_en TEXT")
+            if "artist_name_en" not in ma_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN artist_name_en TEXT")
+            if "is_korean" not in ma_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN is_korean INTEGER NOT NULL DEFAULT 0")
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
@@ -529,10 +550,21 @@ def init_db():
                 f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS subgenres_json TEXT NOT NULL DEFAULT '[]'"
             )
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS audio_youtube_id TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS title_en TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS artist_name_en TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS album_name_en TEXT")
+            cur.execute(
+                f"ALTER TABLE {CACHE_SCHEMA}.music_tracks ADD COLUMN IF NOT EXISTS is_korean INTEGER NOT NULL DEFAULT 0"
+            )
             cur.execute(
                 f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS subgenres_json TEXT NOT NULL DEFAULT '[]'"
             )
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS album_type TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS album_name_en TEXT")
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS artist_name_en TEXT")
+            cur.execute(
+                f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS is_korean INTEGER NOT NULL DEFAULT 0"
+            )
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
         cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
@@ -2555,14 +2587,16 @@ def upsert_music_tracks(tracks):
     now = _now_iso()
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.music_tracks (
-            track_key, title, artist_name, album_name, album_key, itunes_collection_id,
+            track_key, title, title_en, artist_name, artist_name_en, album_name, album_name_en, is_korean,
+            album_key, itunes_collection_id,
             track_number, disc_number, release_year, release_date,
             genre, subgenres_json, duration_ms, itunes_track_id, youtube_video_id, audio_youtube_id,
             movie_id, artwork_remote_url, artwork_filename, preview_url, source_provider,
             metadata_enriched, created_at, updated_at
         )
         VALUES (
-            {p}, {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p},
+            {p}, {p},
             {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p}, {p},
@@ -2570,8 +2604,15 @@ def upsert_music_tracks(tracks):
         )
         ON CONFLICT (track_key) DO UPDATE SET
             title = COALESCE(NULLIF(EXCLUDED.title, ''), music_tracks.title),
+            title_en = COALESCE(NULLIF(EXCLUDED.title_en, ''), music_tracks.title_en),
             artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_tracks.artist_name),
+            artist_name_en = COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_tracks.artist_name_en),
             album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_tracks.album_name),
+            album_name_en = COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_tracks.album_name_en),
+            is_korean = CASE
+                WHEN EXCLUDED.is_korean = 1 OR music_tracks.is_korean = 1 THEN 1
+                ELSE 0
+            END,
             album_key = COALESCE(NULLIF(EXCLUDED.album_key, ''), music_tracks.album_key),
             itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_tracks.itunes_collection_id),
             track_number = COALESCE(EXCLUDED.track_number, music_tracks.track_number),
@@ -2621,8 +2662,12 @@ def upsert_music_tracks(tracks):
                 (
                     tkey,
                     title,
+                    (t.get("title_en") or "").strip() or None,
                     artist,
+                    (t.get("artist_name_en") or "").strip() or None,
                     (t.get("album_name") or "").strip() or None,
+                    (t.get("album_name_en") or "").strip() or None,
+                    1 if t.get("is_korean") else 0,
                     (t.get("album_key") or "").strip() or None,
                     (str(t["itunes_collection_id"]).strip() if t.get("itunes_collection_id") else None),
                     _opt_int(t.get("track_number")),
@@ -2680,8 +2725,12 @@ def fetch_music_chart(chart_code, limit=None):
             ce.updated_at AS chart_updated_at,
             mt.track_key,
             mt.title,
+            mt.title_en,
             mt.artist_name,
+            mt.artist_name_en,
             mt.album_name,
+            mt.album_name_en,
+            mt.is_korean,
             mt.album_key,
             mt.itunes_collection_id,
             mt.track_number,
@@ -2755,9 +2804,9 @@ def fetch_music_tracks_catalog(query=None, year=None, genre=None, limit=100, off
     if query and str(query).strip():
         q_like = f"%{str(query).strip().lower()}%"
         wheres.append(
-            f"(LOWER(mt.title) LIKE {p} OR LOWER(mt.artist_name) LIKE {p} OR LOWER(COALESCE(mt.album_name, '')) LIKE {p} OR LOWER(COALESCE(mt.subgenres_json, '')) LIKE {p})"
+            f"(LOWER(mt.title) LIKE {p} OR LOWER(COALESCE(mt.title_en, '')) LIKE {p} OR LOWER(mt.artist_name) LIKE {p} OR LOWER(COALESCE(mt.artist_name_en, '')) LIKE {p} OR LOWER(COALESCE(mt.album_name, '')) LIKE {p} OR LOWER(COALESCE(mt.album_name_en, '')) LIKE {p} OR LOWER(COALESCE(mt.subgenres_json, '')) LIKE {p})"
         )
-        params.extend([q_like, q_like, q_like, q_like])
+        params.extend([q_like, q_like, q_like, q_like, q_like, q_like, q_like])
     if year:
         try:
             wheres.append(f"mt.release_year = {p}")
@@ -2852,13 +2901,13 @@ def upsert_music_album(album):
     now = _now_iso()
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.music_albums (
-            album_key, itunes_collection_id, album_name, artist_name,
+            album_key, itunes_collection_id, album_name, album_name_en, artist_name, artist_name_en, is_korean,
             release_year, release_date, genre, subgenres_json, album_type, track_count, total_duration_ms,
             artwork_remote_url, artwork_filename, apple_album_url, copyright,
             tracks_synced, updated_at
         )
         VALUES (
-            {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p},
             {p}, {p}
@@ -2866,7 +2915,13 @@ def upsert_music_album(album):
         ON CONFLICT (album_key) DO UPDATE SET
             itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_albums.itunes_collection_id),
             album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_albums.album_name),
+            album_name_en = COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_albums.album_name_en),
             artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_albums.artist_name),
+            artist_name_en = COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_albums.artist_name_en),
+            is_korean = CASE
+                WHEN EXCLUDED.is_korean = 1 OR music_albums.is_korean = 1 THEN 1
+                ELSE 0
+            END,
             release_year = COALESCE(EXCLUDED.release_year, music_albums.release_year),
             release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_albums.release_date),
             genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_albums.genre),
@@ -2905,7 +2960,10 @@ def upsert_music_album(album):
                 str(album["album_key"]).strip(),
                 (str(album["itunes_collection_id"]).strip() if album.get("itunes_collection_id") else None),
                 str(album["album_name"]).strip(),
+                (album.get("album_name_en") or "").strip() or None,
                 (str(album.get("artist_name") or "Unknown Artist").strip()),
+                (album.get("artist_name_en") or "").strip() or None,
+                1 if album.get("is_korean") else 0,
                 _opt_int(album.get("release_year")),
                 (album.get("release_date") or "").strip() or None,
                 (album.get("genre") or "").strip() or None,
