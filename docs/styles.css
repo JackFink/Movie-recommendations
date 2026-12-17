@@ -263,16 +263,15 @@ a:focus-visible {
     height: 44px;
     padding: 0;
     border-radius: 50%;
-    border: 1.5px solid var(--border-strong);
-    background: rgba(255, 255, 255, 0.75);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    color: var(--text-primary);
+    border: 1.5px solid #000000;
+    background: #000000;
+    background-color: #000000;
+    color: #ffffff;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
     overflow: hidden;
     transform: scale(1);
     transform-origin: center center;
@@ -282,21 +281,26 @@ a:focus-visible {
 }
 
 .account-icon-btn:hover {
-    border-color: var(--accent-crimson);
-    background: rgba(255, 255, 255, 0.94);
-    box-shadow: 0 6px 20px rgba(225, 29, 72, 0.18);
+    border-color: #000000;
+    background: #18181b;
+    background-color: #18181b;
+    color: #ffffff;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
     transform: scale(1.07);
 }
 
 .account-icon-btn.logged-in {
-    border-color: var(--accent-crimson);
-    background: var(--accent-crimson);
+    border-color: #000000;
+    background: #000000;
+    background-color: #000000;
     color: #ffffff;
 }
 
 .account-icon-btn.logged-in:hover {
-    background: var(--accent-crimson-hover);
-    border-color: var(--accent-crimson-hover);
+    background: #18181b;
+    background-color: #18181b;
+    border-color: #000000;
+    color: #ffffff;
 }
 
 .account-icon-avatar {
@@ -350,7 +354,7 @@ a:focus-visible {
     width: 38px;
     height: 38px;
     border-radius: 50%;
-    background: var(--accent-crimson);
+    background: #000000;
     color: #ffffff;
     font-weight: 700;
     font-size: 0.95rem;
@@ -362,9 +366,9 @@ a:focus-visible {
 }
 
 .popover-user-avatar.guest {
-    background: rgba(15, 23, 42, 0.08);
-    color: var(--text-primary);
-    border: 1px solid var(--border-subtle);
+    background: #000000;
+    color: #ffffff;
+    border: 1px solid #000000;
 }
 
 .popover-user-meta {

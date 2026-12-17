@@ -717,6 +717,26 @@ def test_transparent_canvas_and_prefs_merged_into_account_modal(client):
     assert ".account-icon-btn {" in css
     assert "border-radius: 50%;" in css
 
+    acc_btn_idx = css.index(".account-icon-btn {")
+    acc_btn_block = css[acc_btn_idx : acc_btn_idx + 260]
+    assert "background: #000000;" in acc_btn_block
+    assert "color: #ffffff;" in acc_btn_block
+
+    acc_logged_idx = css.index(".account-icon-btn.logged-in {")
+    acc_logged_block = css[acc_logged_idx : acc_logged_idx + 180]
+    assert "background: #000000;" in acc_logged_block
+    assert "color: #ffffff;" in acc_logged_block
+
+    person_svg_path = '<path d="M4 20c0-3.87 3.58-7 8-7s8 3.13 8 7H4z"></path>'
+    assert person_svg_path in html
+    assert person_svg_path in js
+
+    render_auth_idx = js.index("function renderAuthHeader()")
+    render_auth_block = js[render_auth_idx : render_auth_idx + 1150]
+    assert render_auth_block.count("${USER_SILHOUETTE_SVG}") == 2
+    assert "account-icon-initial" not in render_auth_block
+    assert "account-icon-avatar" not in render_auth_block
+
     assert "userChipBtn" not in js
     assert 'id="logoutBtn"' not in js
     assert 'class="account-icon-btn logged-in"' in js
@@ -1385,8 +1405,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=33" in index_html
-    assert "./app.js?v=33" in index_html
+    assert "./styles.css?v=34" in index_html
+    assert "./app.js?v=34" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1406,8 +1426,9 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=33" in music_html
-        assert "./app.js?v=33" in music_html
+        assert "./styles.css?v=34" in music_html
+        assert "./app.js?v=34" in music_html
+        assert '<path d="M4 20c0-3.87 3.58-7 8-7s8 3.13 8 7H4z"></path>' in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html

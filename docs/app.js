@@ -385,9 +385,9 @@
     // -------------------------
 
     const USER_SILHOUETTE_SVG = `
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="8" r="4"></circle>
+            <path d="M4 20c0-3.87 3.58-7 8-7s8 3.13 8 7H4z"></path>
         </svg>
     `;
 
@@ -397,14 +397,10 @@
         const expanded = state.summaryPopoverOpen ? 'true' : 'false';
         if (state.currentUser) {
             const name = state.currentUser.display_name || state.currentUser.email;
-            const initial = (name || 'U').slice(0, 1).toUpperCase();
-            const avatarInner = state.currentUser.avatar_url
-                ? `<img class="account-icon-avatar" src="${escapeHtml(state.currentUser.avatar_url)}" alt="">`
-                : `<span class="account-icon-initial" aria-hidden="true">${escapeHtml(initial)}</span>`;
             const label = `${name} (${state.currentUser.email}) · 계정 및 내 영화 요약 열기`;
             slot.innerHTML = `
                 <button type="button" id="accountSummaryToggleBtn" class="account-icon-btn logged-in" aria-label="${escapeHtml(label)}" aria-expanded="${expanded}" aria-controls="accountSummaryPopover" title="${escapeHtml(label)}">
-                    ${avatarInner}
+                    ${USER_SILHOUETTE_SVG}
                 </button>
             `;
         } else {
@@ -517,10 +513,7 @@
         let headHtml = '';
         if (u) {
             const name = u.display_name || u.email;
-            const initial = (name || 'U').slice(0, 1).toUpperCase();
-            const avatar = u.avatar_url
-                ? `<img class="popover-user-avatar" src="${escapeHtml(u.avatar_url)}" alt="">`
-                : `<span class="popover-user-avatar" aria-hidden="true">${escapeHtml(initial)}</span>`;
+            const avatar = `<span class="popover-user-avatar" aria-hidden="true">${USER_SILHOUETTE_SVG}</span>`;
             const visLabels = { public_all: '리뷰 일괄 공개', per_review: '리뷰 개별 선택', private_all: '리뷰 일괄 비공개' };
             const visText = visLabels[u.review_visibility_mode || 'per_review'] || visLabels.per_review;
             headHtml = `
