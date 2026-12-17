@@ -1373,8 +1373,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=29" in index_html
-    assert "./app.js?v=29" in index_html
+    assert "./styles.css?v=30" in index_html
+    assert "./app.js?v=30" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1394,8 +1394,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=29" in music_html
-        assert "./app.js?v=29" in music_html
+        assert "./styles.css?v=30" in music_html
+        assert "./app.js?v=30" in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
@@ -1483,6 +1483,23 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert "formatMusicCopyrightText" in js
     assert " — 앨범 전체 목록 (" not in js
     assert "els.musicAlbumModalTitle.innerHTML = formatKoreanBilingualHeadlineHtml(alb);" in js
+    # 앨범아트 상단 영역 서비스 아이콘 제거 + 수록곡 아이콘 흑백/희미 기본 -> 호버 컬러 복원 + 기본 순환 재생 검증
+    assert "album-hero-platforms" not in js
+    assert "buildAlbumHeaderPlatformIconsHtml" not in js
+    assert ".album-hero-platforms" not in css
+    trk_icon_idx = css.index(".album-track-item .music-platform-icon-link {")
+    trk_icon_block = css[trk_icon_idx : trk_icon_idx + 240]
+    assert "filter: grayscale(100%);" in trk_icon_block
+    assert "opacity: 0.34;" in trk_icon_block
+    trk_icon_hover_idx = css.index(".album-track-item .music-platform-icon-link:hover")
+    trk_icon_hover_block = css[trk_icon_hover_idx : trk_icon_hover_idx + 200]
+    assert "filter: grayscale(0%);" in trk_icon_hover_block
+    assert "opacity: 1;" in trk_icon_hover_block
+    assert "albumLoopEnabled: true" in js
+    assert "handleAlbumTrackEnded" in js
+    assert 'id="albumLoopToggleBtn"' in js
+    assert "enablejsapi=1" in js
+    assert "new window.YT.Player('albumVideoIframe'" in js
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

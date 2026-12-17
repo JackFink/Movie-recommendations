@@ -3208,14 +3208,6 @@ select.field-control option {
     color: var(--text-muted);
 }
 
-.album-hero-platforms {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin-top: 4px;
-}
-
 .album-player-box {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
@@ -3345,6 +3337,18 @@ select.field-control option {
 .album-track-item.playing {
     border-color: var(--accent-crimson);
     background: rgba(225, 29, 72, 0.05);
+}
+
+.album-track-item .music-platform-icon-link {
+    filter: grayscale(100%);
+    opacity: 0.34;
+    transition: transform 220ms var(--ease-smooth-zoom), border-color 180ms ease, filter 220ms ease, opacity 220ms ease;
+}
+
+.album-track-item .music-platform-icon-link:hover,
+.album-track-item .music-platform-icon-link:focus-visible {
+    filter: grayscale(0%);
+    opacity: 1;
 }
 
 .album-trk-num {
