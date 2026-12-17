@@ -2770,6 +2770,12 @@
         return `${escapeHtml(koPart)}<span class="music-bilingual-sep" aria-hidden="true"> | </span><span class="music-bilingual-en">${escapeHtml(enPart)}</span>`;
     }
 
+    function stripAlbumFormatSuffix(name) {
+        const s = String(name || '').trim();
+        if (!s) return '';
+        return s.replace(/\s+-\s+(?:Single|EP)\s*$/i, '').trim() || s;
+    }
+
     function formatKoreanBilingualSingleFieldHtml(koVal, enVal, isKorean) {
         const ko = String(koVal || '').trim();
         const en = isKorean ? String(enVal || '').trim() : '';
@@ -2801,7 +2807,7 @@
             ? `<span class="music-meta-year">${escapeHtml(String(item.release_year))}</span>`
             : '';
         const albumHtml = item.album_name
-            ? formatKoreanBilingualSingleFieldHtml(item.album_name, item.album_name_en, Boolean(item.is_korean))
+            ? formatKoreanBilingualSingleFieldHtml(stripAlbumFormatSuffix(item.album_name), stripAlbumFormatSuffix(item.album_name_en), Boolean(item.is_korean))
             : '';
         const genreLabel = (item.genre_display || item.genre || '').trim();
         const genreHtml = genreLabel && genreLabel !== 'Music'
@@ -3138,7 +3144,7 @@
             `;
         }).join('');
 
-        const albTitleHtml = formatKoreanBilingualSingleFieldHtml(alb.album_name, alb.album_name_en, Boolean(alb.is_korean));
+        const albTitleHtml = formatKoreanBilingualSingleFieldHtml(stripAlbumFormatSuffix(alb.album_name), stripAlbumFormatSuffix(alb.album_name_en), Boolean(alb.is_korean));
         const albArtistHtml = formatKoreanBilingualSingleFieldHtml(alb.artist_name, alb.artist_name_en, Boolean(alb.is_korean));
 
         const copyrightText = formatMusicCopyrightText(alb);

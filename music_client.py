@@ -692,6 +692,18 @@ def normalize_music_copyright_info(raw_copyright):
     }
 
 
+_ALBUM_FORMAT_SUFFIX_RE = re.compile(r"\s+-\s+(?:Single|EP)\s*$", re.IGNORECASE)
+
+
+def clean_album_display_name(album_name):
+    """음반 유형 배지(싱글 / EP · 미니앨범)와 중복되는 앨범명 끝 '- Single', '- EP' 접미사를 표시용 문자열에서 제거합니다."""
+    s = str(album_name or "").strip()
+    if not s:
+        return ""
+    cleaned = _ALBUM_FORMAT_SUFFIX_RE.sub("", s).strip()
+    return cleaned or s
+
+
 def split_bilingual_album_name(raw_album, known_en_album=""):
     """앨범명('기립 (GiiiRIP) - Single', 'Merry Christmas ahead (...) (미리 메리 크리스마스 (...)) - Single')에서 한글 우선 앨범명과 영문 앨범명을 분리합니다."""
     raw = re.sub(r"\s+", " ", str(raw_album or "")).strip()
@@ -1537,8 +1549,8 @@ def serialize_music_track(row, rank_order=None):
     raw_artist = (row.get("artist_name") or "Unknown Artist").strip()
     raw_title_en = (row.get("title_en") or "").strip() or None
     raw_artist_en = (row.get("artist_name_en") or "").strip() or None
-    album_name_val = row.get("album_name") or f"{raw_title} - Single"
-    album_name_en_val = (row.get("album_name_en") or "").strip() or None
+    raw_album_name_val = row.get("album_name") or f"{raw_title} - Single"
+    raw_album_name_en_val = (row.get("album_name_en") or "").strip() or None
     dur_ms = row.get("duration_ms")
     primary_genre = (row.get("genre") or "").strip() or "Music"
     subgenres = parse_subgenres_field(row)
@@ -1559,7 +1571,7 @@ def serialize_music_track(row, rank_order=None):
         artist = raw_artist
         title_en = None
         artist_en = None
-        album_name_en_val = None
+        raw_album_name_en_val = None
 
     bi_disp = build_bilingual_track_display(
         title=title,
@@ -1569,12 +1581,14 @@ def serialize_music_track(row, rank_order=None):
         is_korean=is_kr,
     )
     alb_type_code, alb_type_label = classify_album_release_type(
-        album_name=album_name_val,
+        album_name=raw_album_name_val,
         genre=primary_genre,
         artist_name=artist,
         album_key=row.get("album_key"),
         movie_id=row.get("movie_id"),
     )
+    album_name_val = clean_album_display_name(raw_album_name_val)
+    album_name_en_val = clean_album_display_name(raw_album_name_en_val) or None if raw_album_name_en_val else None
 
     return {
         "rank": rank_order if rank_order is not None else row.get("rank_order"),
@@ -2128,7 +2142,8 @@ def serialize_music_album(album_row, track_rows):
     if not total_ms:
         total_ms = sum(int(t.get("duration_ms") or 0) for t in serialized_tracks) or None
 
-    album_name = (album_row.get("album_name") or "").strip()
+    raw_album_name = (album_row.get("album_name") or "").strip()
+    album_name = raw_album_name
     album_name_en = (album_row.get("album_name_en") or "").strip() or None
     artist_name = (album_row.get("artist_name") or "Unknown Artist").strip()
     artist_name_en = (album_row.get("artist_name_en") or "").strip() or None
@@ -2152,11 +2167,9 @@ def serialize_music_album(album_row, track_rows):
                     album_name_en = album_name
                 album_name, _ = split_bilingual_album_name(trk_ko_alb, known_en_album=album_name_en or "")
             elif len(serialized_tracks) == 1 and _has_hangul(serialized_tracks[0].get("title")):
-                suf_m = re.search(r"(\s+-\s+(?:Single|EP))\s*$", album_name, re.IGNORECASE)
-                suf_txt = suf_m.group(1) if suf_m else " - Single"
                 if not album_name_en and not _has_hangul(album_name):
                     album_name_en = album_name
-                album_name = f"{serialized_tracks[0]['title']}{suf_txt}"
+                album_name = serialized_tracks[0]["title"]
         if not _has_hangul(artist_name) and len(serialized_tracks) == 1 and _has_hangul(serialized_tracks[0].get("artist_name")):
             if not artist_name_en:
                 artist_name_en = artist_name
@@ -2164,6 +2177,20 @@ def serialize_music_album(album_row, track_rows):
     else:
         album_name_en = None
         artist_name_en = None
+
+    track_cnt = len(serialized_tracks) or album_row.get("track_count") or 1
+    alb_type_code, alb_type_label = classify_album_release_type(
+        album_name=raw_album_name or album_name,
+        track_count=track_cnt,
+        total_duration_ms=total_ms,
+        genre=primary_genre,
+        artist_name=artist_name,
+        album_key=album_row.get("album_key"),
+        stored_type=album_row.get("album_type"),
+    )
+
+    album_name = clean_album_display_name(album_name)
+    album_name_en = (clean_album_display_name(album_name_en) or None) if album_name_en else None
 
     c_info = normalize_music_copyright_info(album_row.get("copyright"))
 
@@ -2180,17 +2207,6 @@ def serialize_music_album(album_row, track_rows):
             for s in (st.get("subgenres") or []):
                 if s not in alb_subs:
                     alb_subs.append(s)
-
-    track_cnt = len(serialized_tracks) or album_row.get("track_count") or 1
-    alb_type_code, alb_type_label = classify_album_release_type(
-        album_name=album_name,
-        track_count=track_cnt,
-        total_duration_ms=total_ms,
-        genre=primary_genre,
-        artist_name=artist_name,
-        album_key=album_row.get("album_key"),
-        stored_type=album_row.get("album_type"),
-    )
 
     return {
         "album_key": album_row.get("album_key"),
