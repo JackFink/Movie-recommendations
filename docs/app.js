@@ -2776,7 +2776,7 @@
         if (!en || !ko || en.toLowerCase() === ko.toLowerCase()) {
             return escapeHtml(ko);
         }
-        return `${escapeHtml(ko)}<span class="music-bilingual-sep" aria-hidden="true"> | </span><span class="music-bilingual-en">(${escapeHtml(en)})</span>`;
+        return `${escapeHtml(ko)}<span class="music-bilingual-sep" aria-hidden="true"> | </span><span class="music-bilingual-en">${escapeHtml(en)}</span>`;
     }
 
     function buildMusicTrackRowHtml(item, showRank = true) {

@@ -911,7 +911,7 @@ def resolve_korean_first_bilingual_fields(
 
 
 def build_bilingual_track_display(title, artist_name, title_en=None, artist_name_en=None, is_korean=False):
-    """한국곡에 한해 '한글가수 - 한글곡명 | (영문가수) - (영문곡명)' 병기 문자열을 생성합니다."""
+    """한국곡에 한해 '한글가수 - 한글곡명 | 영문가수 - 영문곡명' 병기 문자열을 괄호 없이 생성합니다."""
     ko_t = str(title or "").strip() or "Untitled"
     ko_a = str(artist_name or "").strip() or "Unknown Artist"
     ko_part = f"{ko_a} - {ko_t}"
@@ -944,11 +944,11 @@ def build_bilingual_track_display(title, artist_name, title_en=None, artist_name
         }
 
     if eff_en_a and eff_en_t:
-        en_part = f"({eff_en_a}) - ({eff_en_t})"
+        en_part = f"{eff_en_a} - {eff_en_t}"
     elif eff_en_a and artist_diff:
-        en_part = f"({eff_en_a})"
+        en_part = eff_en_a
     elif eff_en_t and title_diff:
-        en_part = f"({eff_en_t})"
+        en_part = eff_en_t
     else:
         en_part = ""
 

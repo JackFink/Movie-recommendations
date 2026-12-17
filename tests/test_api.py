@@ -1203,7 +1203,12 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     disp_kr = music_client.build_bilingual_track_display(
         bi_kr["title"], bi_kr["artist_name"], bi_kr["title_en"], bi_kr["artist_name_en"], is_korean=True
     )
-    assert disp_kr["display_headline"] == "악뮤 - 손님 | (AKMU) - (The Guest)"
+    assert disp_kr["display_headline"] == "악뮤 - 손님 | AKMU - The Guest"
+
+    disp_illit_ep = music_client.build_bilingual_track_display(
+        "BREAK EVEN - EP", "아일릿", "BREAK EVEN - EP", "ILLIT", is_korean=True
+    )
+    assert disp_illit_ep["display_headline"] == "아일릿 - BREAK EVEN - EP | ILLIT - BREAK EVEN - EP"
 
     # KR 스토어 미등록 한국곡은 영문으로 정상 폴백
     bi_fallback = music_client.resolve_korean_first_bilingual_fields(
@@ -1231,7 +1236,7 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     disp_emb = music_client.build_bilingual_track_display(
         bi_embedded["title"], bi_embedded["artist_name"], bi_embedded["title_en"], bi_embedded["artist_name_en"], is_korean=True
     )
-    assert disp_emb["display_headline"] == "리센느 - 백화요란 | (RESCENE) - (Inside Out)"
+    assert disp_emb["display_headline"] == "리센느 - 백화요란 | RESCENE - Inside Out"
 
     # 해외 팝 및 J-Pop 등 비한국곡은 한글 음차나 병기를 적용하지 않음
     bi_foreign = music_client.resolve_korean_first_bilingual_fields(
@@ -1298,7 +1303,7 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     )
     assert ser_alb["album_name"] == "꿈꾸던 어른이 되었나요? - Single"
     assert ser_alb["album_name_en"] == "The Adult I Dreamed Of - Single"
-    assert ser_alb["display_headline"] == "머무르 - 꿈꾸던 어른이 되었나요? - Single | (MEOMURU) - (The Adult I Dreamed Of - Single)"
+    assert ser_alb["display_headline"] == "머무르 - 꿈꾸던 어른이 되었나요? - Single | MEOMURU - The Adult I Dreamed Of - Single"
     assert ser_alb["copyright_display"] == "음원 권리(℗) 2026 글로리웨이브 사운드 · 유통: Vlending Corporation"
 
     # 2) 고정 20곡이 아니라 차트 원본 곡수(예: 57곡) 그대로 유동 노출되는지 검증
@@ -1364,7 +1369,7 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
         rq = client.get(f"/api/music/tracks?q={q_kw}")
         assert rq.status_code == 200
         q_items = rq.get_json()["items"]
-        assert any(it["track_key"] == "itunes_6839971217" and it["display_headline"] == "악뮤 - 손님 | (AKMU) - (The Guest)" for it in q_items)
+        assert any(it["track_key"] == "itunes_6839971217" and it["display_headline"] == "악뮤 - 손님 | AKMU - The Guest" for it in q_items)
 
 
 def test_music_chart_ui_and_icon_only_shortcuts(client):
@@ -1373,8 +1378,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=31" in index_html
-    assert "./app.js?v=31" in index_html
+    assert "./styles.css?v=32" in index_html
+    assert "./app.js?v=32" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1394,8 +1399,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=31" in music_html
-        assert "./app.js?v=31" in music_html
+        assert "./styles.css?v=32" in music_html
+        assert "./app.js?v=32" in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
         assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
