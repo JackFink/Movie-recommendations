@@ -2097,14 +2097,43 @@
         switchWishTab('list');
     }
 
-    function openVideoModal(videoId, title) {
+    let standaloneYtPlayer = null;
+
+    function destroyStandaloneYtPlayer() {
+        if (standaloneYtPlayer) {
+            try { standaloneYtPlayer.stopVideo(); } catch (e) {}
+            try { standaloneYtPlayer.destroy(); } catch (e) {}
+            standaloneYtPlayer = null;
+        }
+    }
+
+    async function openVideoModal(videoId, title) {
+        destroyStandaloneYtPlayer();
         els.videoModalTitle.textContent = title || '영상 재생';
         els.videoExternalLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-        els.videoIframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`;
+        const originParam = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? `&origin=${encodeURIComponent(window.location.origin)}`
+            : '';
+        els.videoIframe.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0&playsinline=1&cc_load_policy=0&iv_load_policy=3&enablejsapi=1${originParam}`;
         els.videoModal.classList.add('open');
+
+        const apiReady = await ensureYouTubeIframeApi(4000);
+        if (!els.videoModal.classList.contains('open')) return;
+        if (apiReady && els.videoIframe && !standaloneYtPlayer) {
+            standaloneYtPlayer = new window.YT.Player('videoIframe', {
+                events: {
+                    onReady: (ev) => disableYouTubePlayerCaptions(ev.target),
+                    onApiChange: (ev) => disableYouTubePlayerCaptions(ev.target),
+                    onStateChange: (ev) => {
+                        if (ev.data === 1) disableYouTubePlayerCaptions(ev.target);
+                    },
+                },
+            });
+        }
     }
 
     function closeVideoModal() {
+        destroyStandaloneYtPlayer();
         els.videoModal.classList.remove('open');
         els.videoIframe.src = '';
     }
@@ -2882,6 +2911,20 @@
     let currentAlbumYtId = '';
     let lastAlbumAutoEndTs = 0;
 
+    function disableYouTubePlayerCaptions(player) {
+        if (!player) return;
+        try {
+            if (typeof player.setOption === 'function') {
+                player.setOption('captions', 'track', {});
+                player.setOption('cc', 'track', {});
+            }
+            if (typeof player.unloadModule === 'function') {
+                player.unloadModule('captions');
+                player.unloadModule('cc');
+            }
+        } catch (e) {}
+    }
+
     function ensureYouTubeIframeApi(timeoutMs = 4000) {
         if (window.YT && window.YT.Player) return Promise.resolve(true);
         if (!document.querySelector('script[data-yt-iframe-api="1"]')) {
@@ -3275,6 +3318,7 @@
                     currentAlbumYtId = ytId;
                     albumYtPlayer.loadVideoById(ytId);
                 }
+                disableYouTubePlayerCaptions(albumYtPlayer);
                 return;
             }
 
@@ -3286,7 +3330,7 @@
                 const originParam = (window.location && window.location.origin && window.location.origin !== 'null')
                     ? `&origin=${encodeURIComponent(window.location.origin)}`
                     : '';
-                iframeEl.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0&playsinline=1&enablejsapi=1${originParam}`;
+                iframeEl.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0&playsinline=1&cc_load_policy=0&iv_load_policy=3&enablejsapi=1${originParam}`;
                 currentAlbumYtId = ytId;
 
                 const apiReady = await ensureYouTubeIframeApi(4000);
@@ -3298,11 +3342,17 @@
                     albumYtPlayerReady = false;
                     albumYtPlayer = new window.YT.Player('albumVideoIframe', {
                         events: {
-                            onReady: () => {
+                            onReady: (ev) => {
                                 albumYtPlayerReady = true;
+                                disableYouTubePlayerCaptions(ev.target);
+                            },
+                            onApiChange: (ev) => {
+                                disableYouTubePlayerCaptions(ev.target);
                             },
                             onStateChange: (ev) => {
-                                if (ev.data === 0) {
+                                if (ev.data === 1) {
+                                    disableYouTubePlayerCaptions(ev.target);
+                                } else if (ev.data === 0) {
                                     handleAlbumTrackEnded();
                                 }
                             },
