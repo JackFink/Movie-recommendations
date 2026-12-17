@@ -1140,6 +1140,8 @@ def test_music_album_full_tracklist_sync_and_db_accumulation(client, monkeypatch
     assert d1["selected_track_key"] == "itunes_6841269754"
     assert d1["album"]["album_name"] == "Prankstar"
     assert d1["album"]["track_count"] == 4
+    assert d1["album"]["album_type"] in ("ep", "studio", "single", "ost")
+    assert d1["album"]["album_type_label"] in ("EP · 미니앨범", "정규앨범", "싱글", "OST")
     assert len(d1["tracks"]) == 4
     assert [t["track_number"] for t in d1["tracks"]] == [1, 2, 3, 4]
     trk3 = d1["tracks"][2]
@@ -1175,6 +1177,11 @@ def test_youtube_music_dynamic_chart_count_and_subgenre_display(client):
     assert music_client.build_genre_display("K-Pop", subs) == "K-Pop · 힙합/랩 · 일렉트로닉"
     assert music_client.build_genre_display("Pop", ["일렉트로닉", "팝"]) == "Pop · 일렉트로닉"
     assert music_client.parse_iso8601_duration_ms("PT3M18S") == 198000
+    assert music_client.classify_album_release_type("Parallel Night - Single", track_count=1) == ("single", "싱글")
+    assert music_client.classify_album_release_type("LOVE CATCHER - EP", track_count=5) == ("ep", "EP · 미니앨범")
+    assert music_client.classify_album_release_type("Prankstar", track_count=14, total_duration_ms=2456000) == ("studio", "정규앨범")
+    assert music_client.classify_album_release_type("LEMONADE - The 2nd Album", track_count=10) == ("studio", "정규앨범")
+    assert music_client.classify_album_release_type("어벤져스: 둠스데이 OST", track_count=12, genre="Soundtrack") == ("ost", "OST")
 
     # 2) 고정 20곡이 아니라 차트 원본 곡수(예: 57곡) 그대로 유동 노출되는지 검증
     dynamic_tracks = []
@@ -1224,8 +1231,8 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert res_index.status_code == 200
     index_html = res_index.get_data(as_text=True)
 
-    assert "./styles.css?v=26" in index_html
-    assert "./app.js?v=26" in index_html
+    assert "./styles.css?v=27" in index_html
+    assert "./app.js?v=27" in index_html
     assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in index_html
     assert 'id="primaryDomainNav"' in index_html
     assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link active"' in index_html
@@ -1245,10 +1252,10 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
         assert res_music.status_code == 200
         music_html = res_music.get_data(as_text=True)
 
-        assert "./styles.css?v=26" in music_html
-        assert "./app.js?v=26" in music_html
+        assert "./styles.css?v=27" in music_html
+        assert "./app.js?v=27" in music_html
         assert "https://www.youtube.com/iframe_api" not in music_html
-        assert "<h1>제 취미는 영화감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
+        assert "<h1>제 취미는 음악감상입니다. <small>라고 꺼드럭대기</small></h1>" in music_html
         assert 'id="primaryDomainNav"' in music_html
         assert 'id="navTabMovieLink" href="./index.html" class="domain-tab-link"' in music_html
         assert 'id="navTabMusicLink" href="./music.html" class="domain-tab-link active"' in music_html
@@ -1313,6 +1320,22 @@ def test_music_chart_ui_and_icon_only_shortcuts(client):
     assert "js-album-play-mode" in js
     assert "prefer_audio=false" in js
     assert "genre_display" in js
+    # 곡 목록 1줄에 1곡씩 단일 열 배치 및 세부 페이지 장르 옆 음반 유형(싱글/EP/정규앨범/OST) 배지 검증
+    chart_grid_idx = css.index(".music-chart-grid {")
+    chart_grid_block = css[chart_grid_idx : chart_grid_idx + 180]
+    assert "grid-template-columns: minmax(0, 1fr);" in chart_grid_block
+    assert "repeat(2, minmax(0, 1fr))" not in chart_grid_block
+    assert "const leftCol =" not in js
+    assert ".album-genre-badge {" in css
+    assert ".album-release-type-badge {" in css
+    assert ".album-release-type-badge.type-single {" in css
+    assert ".album-release-type-badge.type-ep {" in css
+    assert ".album-release-type-badge.type-studio {" in css
+    assert ".album-release-type-badge.type-ost {" in css
+    assert "resolveAlbumReleaseTypeBadge" in js
+    assert "album-genre-badge" in js
+    assert "album-release-type-badge" in js
+    assert js.index('class="album-genre-badge"') < js.index('class="album-release-type-badge')
 
     for pf in ("melon", "genie", "flo", "bugs", "vibe", "youtube_music", "spotify", "apple_music"):
         assert f".music-platform-icon-link.pf-{pf}" in css

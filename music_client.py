@@ -506,6 +506,94 @@ def format_album_total_duration(total_ms):
     return f"{total_min}분"
 
 
+ALBUM_TYPE_LABELS = {
+    "single": "싱글",
+    "ep": "EP · 미니앨범",
+    "studio": "정규앨범",
+    "ost": "OST",
+    "live": "라이브 앨범",
+    "compilation": "컴필레이션",
+}
+
+
+def classify_album_release_type(
+    album_name="",
+    track_count=None,
+    total_duration_ms=None,
+    genre="",
+    artist_name="",
+    album_key="",
+    movie_id=None,
+    stored_type=None,
+):
+    """Apple Music / 국내외 음원 유통 표준(앨범명 접미사 · 트랙 수 · 총 재생시간 · OST 여부)에 따라 음반 유형을 분류합니다."""
+    clean_stored = str(stored_type or "").strip().lower()
+    if clean_stored in ALBUM_TYPE_LABELS:
+        return clean_stored, ALBUM_TYPE_LABELS[clean_stored]
+
+    name = str(album_name or "").strip()
+    akey = str(album_key or "").strip().lower()
+    g_lower = str(genre or "").strip().lower()
+    artist_lower = str(artist_name or "").strip().lower()
+    try:
+        tc = int(track_count or 0)
+    except (TypeError, ValueError):
+        tc = 0
+    try:
+        dur = int(total_duration_ms or 0)
+    except (TypeError, ValueError):
+        dur = 0
+
+    if (
+        movie_id
+        or akey.startswith("ost_alb_")
+        or g_lower in ("soundtrack", "사운드트랙", "original score")
+        or re.search(r"(?:\bost\b|o\.s\.t\.?|soundtrack|original\s+motion\s+picture|original\s+score|사운드트랙)", name, re.IGNORECASE)
+    ):
+        return "ost", ALBUM_TYPE_LABELS["ost"]
+
+    if akey.startswith("single_") or re.search(
+        r"(?:-\s*single\s*$|\(\s*single(?:\s*/\s*mv)?\s*\)|\bsingle\s+album\b|\bdigital\s+single\b|디지털\s*싱글)",
+        name,
+        re.IGNORECASE,
+    ):
+        return "single", ALBUM_TYPE_LABELS["single"]
+
+    if re.search(
+        r"(?:-\s*ep\s*$|\(\s*ep\s*\)|\bmini\s+album\b|\b\d+(?:st|nd|rd|th)\s+ep\b|미니\s*\d*\s*집|미니\s*앨범)",
+        name,
+        re.IGNORECASE,
+    ):
+        return "ep", ALBUM_TYPE_LABELS["ep"]
+
+    if (tc == 0 or tc >= 4) and re.search(
+        r"(?:\blive\s+album\b|\blive\s+at\b|\blive\s+in\b|\(\s*live\s*\)|라이브\s*앨범)",
+        name,
+        re.IGNORECASE,
+    ):
+        return "live", ALBUM_TYPE_LABELS["live"]
+
+    if artist_lower == "various artists" or re.search(
+        r"(?:\bgreatest\s+hits\b|\bbest\s+of\b|\banthology\b|\bcompilation\b|베스트\s*앨범|컴필레이션)",
+        name,
+        re.IGNORECASE,
+    ):
+        return "compilation", ALBUM_TYPE_LABELS["compilation"]
+
+    if re.search(
+        r"(?:\bthe\s+\d+(?:st|nd|rd|th)\s+album\b|\bfull\s+album\b|\bstudio\s+album\b|정규\s*\d*\s*집|정규\s*앨범)",
+        name,
+        re.IGNORECASE,
+    ):
+        return "studio", ALBUM_TYPE_LABELS["studio"]
+
+    if 1 <= tc <= 3 and (dur == 0 or dur <= 30 * 60 * 1000):
+        return "single", ALBUM_TYPE_LABELS["single"]
+    if 4 <= tc <= 6 and (dur == 0 or dur <= 30 * 60 * 1000):
+        return "ep", ALBUM_TYPE_LABELS["ep"]
+    return "studio", ALBUM_TYPE_LABELS["studio"]
+
+
 def _extract_year(date_str):
     s = str(date_str or "").strip()
     if len(s) >= 4 and s[:4].isdigit():
@@ -996,18 +1084,28 @@ def serialize_music_track(row, rank_order=None):
 
     title = (row.get("title") or "").strip()
     artist = (row.get("artist_name") or "Unknown Artist").strip()
+    album_name_val = row.get("album_name") or f"{title} - Single"
     dur_ms = row.get("duration_ms")
     primary_genre = (row.get("genre") or "").strip() or "Music"
     subgenres = parse_subgenres_field(row)
     genre_display = build_genre_display(primary_genre, subgenres)
+    alb_type_code, alb_type_label = classify_album_release_type(
+        album_name=album_name_val,
+        genre=primary_genre,
+        artist_name=artist,
+        album_key=row.get("album_key"),
+        movie_id=row.get("movie_id"),
+    )
 
     return {
         "rank": rank_order if rank_order is not None else row.get("rank_order"),
         "track_key": row.get("track_key"),
         "title": title,
         "artist_name": artist,
-        "album_name": row.get("album_name") or f"{title} - Single",
+        "album_name": album_name_val,
         "album_key": row.get("album_key"),
+        "album_type": alb_type_code,
+        "album_type_label": alb_type_label,
         "itunes_collection_id": row.get("itunes_collection_id"),
         "track_number": row.get("track_number"),
         "disc_number": row.get("disc_number") or 1,
@@ -1415,6 +1513,14 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
             }
         )
 
+    alb_type_code, _ = classify_album_release_type(
+        album_name=album_name,
+        track_count=len(normalized_tracks),
+        total_duration_ms=total_dur or None,
+        genre=genre,
+        artist_name=album_artist,
+        album_key=album_key,
+    )
     album_dict = {
         "album_key": album_key,
         "itunes_collection_id": cid,
@@ -1424,6 +1530,7 @@ def fetch_itunes_album_by_collection_id(collection_id, preferred_country="US", c
         "release_date": rel_date,
         "genre": genre,
         "subgenres": album_subgenres,
+        "album_type": alb_type_code,
         "track_count": len(normalized_tracks),
         "total_duration_ms": total_dur or None,
         "artwork_remote_url": art_600 or art_300 or None,
@@ -1459,6 +1566,17 @@ def serialize_music_album(album_row, track_rows):
                 if s not in alb_subs:
                     alb_subs.append(s)
 
+    track_cnt = len(serialized_tracks) or album_row.get("track_count") or 1
+    alb_type_code, alb_type_label = classify_album_release_type(
+        album_name=album_name,
+        track_count=track_cnt,
+        total_duration_ms=total_ms,
+        genre=primary_genre,
+        artist_name=artist_name,
+        album_key=album_row.get("album_key"),
+        stored_type=album_row.get("album_type"),
+    )
+
     return {
         "album_key": album_row.get("album_key"),
         "itunes_collection_id": album_row.get("itunes_collection_id"),
@@ -1469,7 +1587,9 @@ def serialize_music_album(album_row, track_rows):
         "genre": primary_genre,
         "subgenres": alb_subs[:3],
         "genre_display": build_genre_display(primary_genre, alb_subs[:3]),
-        "track_count": len(serialized_tracks) or album_row.get("track_count") or 1,
+        "album_type": alb_type_code,
+        "album_type_label": alb_type_label,
+        "track_count": track_cnt,
         "total_duration_ms": total_ms,
         "total_duration_label": format_album_total_duration(total_ms),
         "artwork_cache_url": artwork_cache_url,
@@ -1484,29 +1604,47 @@ def serialize_music_album(album_row, track_rows):
 
 
 def _ensure_album_has_subgenres(alb_row, track_rows):
-    """기존 캐시된 앨범에 세부 장르가 비어 있으면 1회 보강 후 DB에 반영합니다."""
-    if parse_subgenres_field(alb_row):
+    """기존 캐시된 앨범에 세부 장르나 앨범 유형이 비어 있으면 1회 보강 후 DB에 반영합니다."""
+    has_subs = bool(parse_subgenres_field(alb_row)) or any(parse_subgenres_field(t) for t in track_rows)
+    has_type = bool((alb_row.get("album_type") or "").strip())
+    if has_subs and has_type:
         return alb_row, track_rows
-    if any(parse_subgenres_field(t) for t in track_rows):
-        return alb_row, track_rows
+
+    alb_copy = dict(alb_row)
+    if not has_type:
+        inferred_code, _ = classify_album_release_type(
+            album_name=alb_copy.get("album_name"),
+            track_count=len(track_rows) or alb_copy.get("track_count"),
+            total_duration_ms=alb_copy.get("total_duration_ms"),
+            genre=alb_copy.get("genre"),
+            artist_name=alb_copy.get("artist_name"),
+            album_key=alb_copy.get("album_key"),
+        )
+        alb_copy["album_type"] = inferred_code
+
+    if has_subs:
+        db.upsert_music_album(alb_copy)
+        return alb_copy, track_rows
+
     subs = enrich_subgenres_for_track(
-        alb_row.get("genre"),
-        (track_rows[0].get("title") if track_rows else alb_row.get("album_name")),
-        alb_row.get("artist_name"),
+        alb_copy.get("genre"),
+        (track_rows[0].get("title") if track_rows else alb_copy.get("album_name")),
+        alb_copy.get("artist_name"),
         use_musicbrainz=True,
     )
     if subs:
-        alb_row = dict(alb_row)
-        alb_row["subgenres"] = subs
-        db.upsert_music_album(alb_row)
+        alb_copy["subgenres"] = subs
+        db.upsert_music_album(alb_copy)
         patched_tracks = []
         for tr in track_rows:
             ntr = dict(tr)
             ntr["subgenres"] = subs
             patched_tracks.append(ntr)
         db.upsert_music_tracks(patched_tracks)
-        return alb_row, patched_tracks
-    return alb_row, track_rows
+        return alb_copy, patched_tracks
+
+    db.upsert_music_album(alb_copy)
+    return alb_copy, track_rows
 
 
 def get_or_sync_track_album(track_key):
@@ -1629,6 +1767,7 @@ def get_or_sync_track_album(track_key):
             "release_date": track.get("release_date"),
             "genre": track.get("genre") or "Soundtrack",
             "subgenres": fallback_subs or ["사운드트랙"],
+            "album_type": "ost",
             "track_count": len(ost_tracks),
             "total_duration_ms": None,
             "artwork_remote_url": track.get("artwork_remote_url"),
@@ -1663,6 +1802,7 @@ def get_or_sync_track_album(track_key):
         "release_date": track.get("release_date"),
         "genre": track.get("genre") or "Music",
         "subgenres": fallback_subs,
+        "album_type": "single",
         "track_count": 1,
         "total_duration_ms": track.get("duration_ms"),
         "artwork_remote_url": track.get("artwork_remote_url"),

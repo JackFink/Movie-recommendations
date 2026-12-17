@@ -2820,17 +2820,9 @@
             els.musicChartGrid.innerHTML = '<div class="slider-empty-state">표시할 음악 순위 데이터가 없습니다.</div>';
             return;
         }
-        const half = Math.ceil(items.length / 2);
-        const leftCol = items.slice(0, half);
-        const rightCol = items.slice(half);
-        els.musicChartGrid.innerHTML = `
-            <div class="music-chart-col">
-                ${leftCol.map((it) => buildMusicTrackRowHtml(it, true)).join('')}
-            </div>
-            <div class="music-chart-col">
-                ${rightCol.map((it) => buildMusicTrackRowHtml(it, true)).join('')}
-            </div>
-        `;
+        els.musicChartGrid.innerHTML = items
+            .map((it) => buildMusicTrackRowHtml(it, true))
+            .join('');
     }
 
     async function loadMusicChart(chartCode = null) {
@@ -2896,6 +2888,37 @@
         return buildMusicPlatformIconsHtml(customized);
     }
 
+    function resolveAlbumReleaseTypeBadge(alb, tracks) {
+        const validCodes = {
+            single: '싱글',
+            ep: 'EP · 미니앨범',
+            studio: '정규앨범',
+            ost: 'OST',
+            live: '라이브 앨범',
+            compilation: '컴필레이션',
+        };
+        const code = String((alb && alb.album_type) || '').trim().toLowerCase();
+        if (code && validCodes[code]) {
+            return { code, label: (alb.album_type_label || validCodes[code]).trim() };
+        }
+        const name = String((alb && alb.album_name) || '').trim();
+        const genre = String((alb && alb.genre) || '').trim().toLowerCase();
+        const akey = String((alb && alb.album_key) || '').trim().toLowerCase();
+        const tc = Number((tracks && tracks.length) || (alb && alb.track_count) || 0);
+        if (akey.startsWith('ost_alb_') || genre === 'soundtrack' || /\bost\b|soundtrack|사운드트랙/i.test(name)) {
+            return { code: 'ost', label: 'OST' };
+        }
+        if (akey.startsWith('single_') || /-\s*single\s*$|\(\s*single|\bsingle\s+album\b/i.test(name)) {
+            return { code: 'single', label: '싱글' };
+        }
+        if (/-\s*ep\s*$|\(\s*ep\s*\)|\bmini\s+album\b|미니\s*앨범/i.test(name)) {
+            return { code: 'ep', label: 'EP · 미니앨범' };
+        }
+        if (tc >= 1 && tc <= 3) return { code: 'single', label: '싱글' };
+        if (tc >= 4 && tc <= 6) return { code: 'ep', label: 'EP · 미니앨범' };
+        return { code: 'studio', label: '정규앨범' };
+    }
+
     function renderMusicAlbumModalContent() {
         if (!els.musicAlbumModalBody || !state.activeMusicAlbum) return;
 
@@ -2910,11 +2933,17 @@
             ? `<img class="album-hero-cover-img" ${mediaImgAttrs(alb.artwork_cache_url, alb.artwork_remote_url)} alt="${escapeHtml(alb.album_name)} 앨범 커버">`
             : `<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:2rem;color:var(--text-muted);" aria-hidden="true">♪</span>`;
 
-        const metaChips = [];
-        const albGenreText = (alb.genre_display || alb.genre || '').trim();
-        if (albGenreText) metaChips.push(escapeHtml(albGenreText));
-        if (alb.release_year) metaChips.push(`${escapeHtml(String(alb.release_year))}년`);
-        if (alb.release_date) metaChips.push(`발매 ${escapeHtml(alb.release_date)}`);
+        const albGenreText = (alb.genre_display || alb.genre || 'Music').trim();
+        const relType = resolveAlbumReleaseTypeBadge(alb, tracks);
+        const dateChips = [];
+        if (alb.release_year) dateChips.push(`${escapeHtml(String(alb.release_year))}년`);
+        if (alb.release_date) dateChips.push(`발매 ${escapeHtml(alb.release_date)}`);
+
+        const heroBadgesHtml = [
+            albGenreText ? `<span class="album-genre-badge">${escapeHtml(albGenreText)}</span>` : '',
+            `<span class="album-release-type-badge type-${escapeHtml(relType.code)}" title="음반 유형: ${escapeHtml(relType.label)}">${escapeHtml(relType.label)}</span>`,
+            dateChips.length > 0 ? `<span class="album-hero-date-meta">${dateChips.join(' · ')}</span>` : '',
+        ].filter(Boolean).join('');
 
         const statsLine = [
             `총 ${tracks.length}곡`,
@@ -2948,7 +2977,7 @@
             <div class="album-detail-hero">
                 <div class="album-hero-cover-wrap">${coverHtml}</div>
                 <div class="album-hero-info">
-                    <div class="album-hero-badges">${metaChips.join(' · ')}</div>
+                    <div class="album-hero-badges">${heroBadgesHtml}</div>
                     <h3 class="album-hero-title">${escapeHtml(alb.album_name)}</h3>
                     <div class="album-hero-artist">${escapeHtml(alb.artist_name)}</div>
                     <div class="album-hero-stats">${escapeHtml(statsLine)}</div>

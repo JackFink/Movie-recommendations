@@ -369,6 +369,7 @@ def init_db():
             release_date TEXT,
             genre TEXT,
             subgenres_json TEXT NOT NULL DEFAULT '[]',
+            album_type TEXT,
             track_count INTEGER,
             total_duration_ms INTEGER,
             artwork_remote_url TEXT,
@@ -503,6 +504,8 @@ def init_db():
                 cur.execute(
                     f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN subgenres_json TEXT NOT NULL DEFAULT '[]'"
                 )
+            if "album_type" not in ma_cols:
+                cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN album_type TEXT")
         else:
             cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.movies ADD COLUMN IF NOT EXISTS original_language TEXT")
             cur.execute(
@@ -529,6 +532,7 @@ def init_db():
             cur.execute(
                 f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS subgenres_json TEXT NOT NULL DEFAULT '[]'"
             )
+            cur.execute(f"ALTER TABLE {CACHE_SCHEMA}.music_albums ADD COLUMN IF NOT EXISTS album_type TEXT")
 
         cur.execute(_create_index_sql(CACHE_SCHEMA, "idx_movies_lang", "movies", "original_language"))
         cur.execute(_create_index_sql(AUTH_SCHEMA, "idx_watched_movie_id", "watched_movies", "movie_id"))
@@ -2849,13 +2853,13 @@ def upsert_music_album(album):
     sql = f"""
         INSERT INTO {CACHE_SCHEMA}.music_albums (
             album_key, itunes_collection_id, album_name, artist_name,
-            release_year, release_date, genre, subgenres_json, track_count, total_duration_ms,
+            release_year, release_date, genre, subgenres_json, album_type, track_count, total_duration_ms,
             artwork_remote_url, artwork_filename, apple_album_url, copyright,
             tracks_synced, updated_at
         )
         VALUES (
             {p}, {p}, {p}, {p},
-            {p}, {p}, {p}, {p}, {p}, {p},
+            {p}, {p}, {p}, {p}, {p}, {p}, {p},
             {p}, {p}, {p}, {p},
             {p}, {p}
         )
@@ -2870,6 +2874,7 @@ def upsert_music_album(album):
                 WHEN EXCLUDED.subgenres_json IS NOT NULL AND EXCLUDED.subgenres_json != '[]' THEN EXCLUDED.subgenres_json
                 ELSE COALESCE(music_albums.subgenres_json, '[]')
             END,
+            album_type = COALESCE(NULLIF(EXCLUDED.album_type, ''), music_albums.album_type),
             track_count = COALESCE(EXCLUDED.track_count, music_albums.track_count),
             total_duration_ms = COALESCE(EXCLUDED.total_duration_ms, music_albums.total_duration_ms),
             artwork_remote_url = COALESCE(NULLIF(EXCLUDED.artwork_remote_url, ''), music_albums.artwork_remote_url),
@@ -2905,6 +2910,7 @@ def upsert_music_album(album):
                 (album.get("release_date") or "").strip() or None,
                 (album.get("genre") or "").strip() or None,
                 sub_json,
+                (album.get("album_type") or "").strip() or None,
                 _opt_int(album.get("track_count")),
                 _opt_int(album.get("total_duration_ms")),
                 (album.get("artwork_remote_url") or "").strip() or None,
