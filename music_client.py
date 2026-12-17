@@ -690,21 +690,24 @@ def detect_is_korean_song(
     kr_artist="",
     yt_raw_title="",
 ):
-    """한국곡 여부를 판별합니다 (K-Pop/한국 장르 또는 한글 원제·가수 보유 곡만 True, J-Pop/해외 팝 등은 False)."""
+    """한국곡 여부를 판별합니다 (K-Pop/한국 장르 또는 한글 원제·가수 보유 곡만 True, J-Pop/일본어 가나/해외 팝 등은 False)."""
     g_en = str(genre or "").strip().lower()
     g_kr = str(kr_genre or "").strip().lower()
     g_combined = f"{g_en} {g_kr}"
 
-    if any(k in g_combined for k in ("k-pop", "kpop", "korean", "한국", "케이팝", "트로트", "trot", "국악")):
-        return True
+    # 일본어 히라가나·가타카나가 포함되고 한글이 전혀 없는 곡(예: back number - ヒロイン)은 한국곡에서 제외
+    if _has_japanese_kana(f"{title} {artist_name} {yt_raw_title}") and not _has_hangul(
+        f"{title} {artist_name} {kr_title} {kr_artist} {yt_raw_title}"
+    ):
+        return False
 
     if g_en in _NON_KOREAN_GENRES or g_kr in _NON_KOREAN_GENRES:
         if _has_hangul(yt_raw_title) and not _has_japanese_kana(yt_raw_title):
             return True
         return False
 
-    if _has_japanese_kana(f"{title} {artist_name} {yt_raw_title}") and not _has_hangul(f"{title} {yt_raw_title}"):
-        return False
+    if any(k in g_combined for k in ("k-pop", "kpop", "korean", "한국", "케이팝", "트로트", "trot", "국악")):
+        return True
 
     if _has_hangul(f"{title} {artist_name} {kr_title} {kr_artist} {yt_raw_title}"):
         return True
@@ -856,29 +859,34 @@ def batch_lookup_itunes_kr(itunes_ids, record_metric=True):
     if not clean_ids:
         return {"tracks": tracks_map, "collections": collections_map}
 
-    for i in range(0, len(clean_ids), 140):
-        chunk = clean_ids[i : i + 140]
+    for i in range(0, len(clean_ids), 50):
+        chunk = clean_ids[i : i + 50]
         params = {
             "id": ",".join(chunk),
             "country": "KR",
             "lang": "ko_kr",
             "limit": 200,
         }
-        try:
-            if record_metric:
-                db.record_api_metric("music", hit=False)
-            resp = requests.get(ITUNES_LOOKUP_URL, params=params, timeout=7)
-            if resp.status_code != 200:
-                continue
-            for item in resp.json().get("results") or []:
-                wtype = item.get("wrapperType")
-                if wtype == "track" and item.get("trackId"):
-                    tracks_map[str(item["trackId"])] = item
-                elif wtype == "collection" and item.get("collectionId"):
-                    collections_map[str(item["collectionId"])] = item
-        except requests.exceptions.RequestException as exc:
-            logger.debug("iTunes KR 일괄 lookup 생략 (err=%s)", type(exc).__name__)
-            continue
+        for attempt in range(2):
+            try:
+                if record_metric and attempt == 0:
+                    db.record_api_metric("music", hit=False)
+                resp = requests.get(ITUNES_LOOKUP_URL, params=params, timeout=7)
+                if resp.status_code != 200:
+                    time.sleep(0.15)
+                    continue
+                for item in resp.json().get("results") or []:
+                    wtype = item.get("wrapperType")
+                    if wtype == "track" and item.get("trackId"):
+                        tracks_map[str(item["trackId"])] = item
+                    elif wtype == "collection" and item.get("collectionId"):
+                        collections_map[str(item["collectionId"])] = item
+                break
+            except requests.exceptions.RequestException as exc:
+                logger.debug("iTunes KR 일괄 lookup 재시도/생략 (err=%s)", type(exc).__name__)
+                time.sleep(0.15)
+        if i + 50 < len(clean_ids):
+            time.sleep(0.06)
     return {"tracks": tracks_map, "collections": collections_map}
 
 
@@ -1231,12 +1239,18 @@ def fetch_youtube_music_playlist_chart(playlist_id, region_code="KR", limit=None
                 title=cand["parsed_title"],
                 artist_name=cand["parsed_artist"],
             )
-            default_genre = "K-Pop" if str(region_code).upper() == "KR" else "Music"
+            raw_combined = f"{cand.get('yt_ko_title') or cand['raw_title']} {cand['owner_ch']}"
+            if _has_japanese_kana(raw_combined) and not _has_hangul(raw_combined):
+                default_genre = "J-Pop"
+            elif str(region_code).upper() == "KR" and _has_hangul(raw_combined):
+                default_genre = "K-Pop"
+            else:
+                default_genre = "Music"
             bi = resolve_korean_first_bilingual_fields(
                 en_title="" if _has_hangul(cand["parsed_title"]) else cand["parsed_title"],
                 en_artist="" if _has_hangul(cand["parsed_artist"]) else cand["parsed_artist"],
                 en_album=f"{cand['parsed_title']} - Single",
-                en_genre=default_genre if subs else ("Music" if str(region_code).upper() != "KR" else "K-Pop"),
+                en_genre=default_genre,
                 yt_ko_title=cand.get("yt_ko_title") or cand["raw_title"],
                 yt_owner_ch=cand["owner_ch"],
             )
@@ -2301,6 +2315,12 @@ def backfill_korean_bilingual_metadata():
         cur_artist = (r.get("artist_name") or "").strip()
         cur_album = (r.get("album_name") or "").strip()
         cur_genre = (r.get("genre") or "").strip()
+        if not tid and cur_genre.lower() == "k-pop":
+            probe = f"{cur_title} {cur_artist} {yt_info.get('ko_title') or ''} {yt_info.get('channel_title') or ''}"
+            if _has_japanese_kana(probe) and not _has_hangul(probe):
+                cur_genre = "J-Pop"
+            elif not _has_hangul(probe):
+                cur_genre = "Pop"
 
         en_t = (r.get("title_en") or "").strip() or (cur_title if not _has_hangul(cur_title) else "")
         en_a = (r.get("artist_name_en") or "").strip() or (cur_artist if not _has_hangul(cur_artist) else "")

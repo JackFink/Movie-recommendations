@@ -2604,15 +2604,21 @@ def upsert_music_tracks(tracks):
         )
         ON CONFLICT (track_key) DO UPDATE SET
             title = COALESCE(NULLIF(EXCLUDED.title, ''), music_tracks.title),
-            title_en = COALESCE(NULLIF(EXCLUDED.title_en, ''), music_tracks.title_en),
-            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_tracks.artist_name),
-            artist_name_en = COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_tracks.artist_name_en),
-            album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_tracks.album_name),
-            album_name_en = COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_tracks.album_name_en),
-            is_korean = CASE
-                WHEN EXCLUDED.is_korean = 1 OR music_tracks.is_korean = 1 THEN 1
-                ELSE 0
+            title_en = CASE
+                WHEN EXCLUDED.is_korean = 0 THEN NULL
+                ELSE COALESCE(NULLIF(EXCLUDED.title_en, ''), music_tracks.title_en)
             END,
+            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_tracks.artist_name),
+            artist_name_en = CASE
+                WHEN EXCLUDED.is_korean = 0 THEN NULL
+                ELSE COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_tracks.artist_name_en)
+            END,
+            album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_tracks.album_name),
+            album_name_en = CASE
+                WHEN EXCLUDED.is_korean = 0 THEN NULL
+                ELSE COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_tracks.album_name_en)
+            END,
+            is_korean = EXCLUDED.is_korean,
             album_key = COALESCE(NULLIF(EXCLUDED.album_key, ''), music_tracks.album_key),
             itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_tracks.itunes_collection_id),
             track_number = COALESCE(EXCLUDED.track_number, music_tracks.track_number),
@@ -2915,13 +2921,16 @@ def upsert_music_album(album):
         ON CONFLICT (album_key) DO UPDATE SET
             itunes_collection_id = COALESCE(NULLIF(EXCLUDED.itunes_collection_id, ''), music_albums.itunes_collection_id),
             album_name = COALESCE(NULLIF(EXCLUDED.album_name, ''), music_albums.album_name),
-            album_name_en = COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_albums.album_name_en),
-            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_albums.artist_name),
-            artist_name_en = COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_albums.artist_name_en),
-            is_korean = CASE
-                WHEN EXCLUDED.is_korean = 1 OR music_albums.is_korean = 1 THEN 1
-                ELSE 0
+            album_name_en = CASE
+                WHEN EXCLUDED.is_korean = 0 THEN NULL
+                ELSE COALESCE(NULLIF(EXCLUDED.album_name_en, ''), music_albums.album_name_en)
             END,
+            artist_name = COALESCE(NULLIF(EXCLUDED.artist_name, ''), music_albums.artist_name),
+            artist_name_en = CASE
+                WHEN EXCLUDED.is_korean = 0 THEN NULL
+                ELSE COALESCE(NULLIF(EXCLUDED.artist_name_en, ''), music_albums.artist_name_en)
+            END,
+            is_korean = EXCLUDED.is_korean,
             release_year = COALESCE(EXCLUDED.release_year, music_albums.release_year),
             release_date = COALESCE(NULLIF(EXCLUDED.release_date, ''), music_albums.release_date),
             genre = COALESCE(NULLIF(EXCLUDED.genre, ''), music_albums.genre),
